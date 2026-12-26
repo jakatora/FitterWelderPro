@@ -9,7 +9,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
-import 'dart:ui' as ui show PictureRecorder, ImageByteFormat;
+import 'dart:ui' as ui show PictureRecorder, ImageByteFormat, ClipOp;
 import '../theme/app_theme.dart' show kWorkshopFontFamily, kGold;
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/gestures.dart';
@@ -24,6 +24,8 @@ import 'package:uuid/uuid.dart';
 
 import '../data/elbow_takeouts.dart';
 import '../database/iso_drawing_dao.dart';
+import '../database/iso_scan_dao.dart' show IsoScanDao;
+import 'iso_scan_length_picker.dart';
 import '../i18n/app_language.dart';
 import '../services/iso_parser.dart';
 import '../services/iso_pdf_export.dart';
@@ -50,6 +52,9 @@ import 'iso_notebook_name_dialog.dart';
 import '../domain/iso_notebook/sketch_settings.dart';
 import '../domain/iso_notebook/sketch_summary.dart';
 import '../domain/iso3d/notebook_pipe_scene.dart';
+import '../domain/iso3d/pipe_scene.dart' show PipeScene, PipeSceneVec, PipeSceneFrame, PipeSceneFittingKind, SceneConnection, directionLabelOf;
+import '../domain/iso3d/iso_north_mapping.dart' show IsoNorthMapping;
+import '../services/scan_to_project.dart' show PlannedSegment;
 import 'iso3d_preview_screen.dart';
 
 // The shared deduct-label table moved to the domain layer with the CUT rule;
@@ -60,6 +65,7 @@ export '../domain/iso_notebook/sketch_cut.dart' show isoManualDeductAliases;
 // next door because they need the private model classes below.
 part 'iso_notebook_saved_sketches.dart';
 part 'iso_notebook_sketch_codec.dart';
+part 'iso_notebook_scan_import.dart';
 // Native drawing, animation and undo for the sketch editor.
 part 'iso_notebook_controller.dart';
 part 'iso_notebook_pipe_locator.dart';
@@ -193,7 +199,7 @@ class _CalcResult {
         remove = true;
 }
 
-class _Seg implements _Item, SketchPipe, SketchSpatialPipe {
+class _Seg implements _Item, SketchPipe, SketchSpatialPipe, SketchSizedPipe, SketchReviewedPipe {
   @override
   final Offset a, b;
   final _Tool t;
@@ -209,14 +215,21 @@ class _Seg implements _Item, SketchPipe, SketchSpatialPipe {
   /// A spatial ray is stored explicitly; paper directions alone are ambiguous.
   @override
   final IsoSpatialVector? spatialDirection;
+  @override
+  final int? pipeDn;
+  // Stable original marker. R numbers still follow the editable sketch.
+  @override
+  final SketchScanWall? scanWall;
+  final int? photoNumber;
+  String get sourceTag => photoNumber == null ? '' : ' · #$photoNumber';
   const _Seg(this.a, this.b, this.t,
-      {this.calc, this.slope = '', this.insulated = false, this.spatialDirection});
+      {this.scanWall, this.photoNumber, this.pipeDn, this.calc, this.slope = '', this.insulated = false, this.spatialDirection});
   _Seg withCalc(_CutCalc? c) =>
-      _Seg(a, b, t, calc: c, slope: slope, insulated: insulated, spatialDirection: spatialDirection);
+      _Seg(a, b, t, scanWall: scanWall, photoNumber: photoNumber, pipeDn: pipeDn, calc: c, slope: slope, insulated: insulated, spatialDirection: spatialDirection);
   _Seg withSlope(String s) =>
-      _Seg(a, b, t, calc: calc, slope: s, insulated: insulated, spatialDirection: spatialDirection);
+      _Seg(a, b, t, scanWall: scanWall, photoNumber: photoNumber, pipeDn: pipeDn, calc: calc, slope: s, insulated: insulated, spatialDirection: spatialDirection);
   _Seg withInsulated(bool v) =>
-      _Seg(a, b, t, calc: calc, slope: slope, insulated: v, spatialDirection: spatialDirection);
+      _Seg(a, b, t, scanWall: scanWall, photoNumber: photoNumber, pipeDn: pipeDn, calc: calc, slope: slope, insulated: v, spatialDirection: spatialDirection);
   bool get hasDim => calc != null;
   bool get hasSlope => slope.isNotEmpty;
 
@@ -230,11 +243,16 @@ class _Seg implements _Item, SketchPipe, SketchSpatialPipe {
 /// has that elbow's `cteMm` deducted from the ISO before showing CUT.
 typedef _CheckedPipe = ({SketchPlanNote? issue, SketchCutBreakdown? breakdown});
 
-enum _CutListAction { edit, locate, find, dimensions, project, existing, quote, journal }
+enum _CutListAction { edit, locate, find, dimensions, reducer, project, existing, quote, journal }
 
 enum _ElbowSubtype { lr90, sr90, lr45, sr45 }
 
 extension _ElbowSubtypeX on _ElbowSubtype {
+  _Tool get tool => switch (this) {
+    _ElbowSubtype.lr45 || _ElbowSubtype.sr45 => _Tool.elbow45,
+    _ElbowSubtype.lr90 || _ElbowSubtype.sr90 => _Tool.elbow90,
+  };
+
   String get label => switch (this) {
         _ElbowSubtype.lr90 => '90° LR',
         _ElbowSubtype.sr90 => '90° SR',
@@ -421,7 +439,11 @@ class _StopPicker extends StatelessWidget {
 // created from a sketch must store exactly the number this screen shows, and
 // one shared formula is the only way to guarantee that.
 
-class _Comp implements _Item, SketchComponent, SketchSpatialTee {
+class _Comp implements _Item, SketchComponent, SketchSpatialTee, SketchReducerAxis {
+  @override
+  IsoSpatialVector? get reducerAxis => t != _Tool.reducer ? null :
+      spatialDirection ?? (dir >= 0 && dir < 6 ? IsoSpatialVector.gridHeading(dir) : null);
+
   @override
   final Offset pos;
   final _Tool t;
@@ -435,6 +457,9 @@ class _Comp implements _Item, SketchComponent, SketchSpatialTee {
   /// rotates the legacy fixed symbol by `dir * 60°` as before.
   final int? dir2;
   final String label;
+  // Link to the review sheet. Keep it separate from the workshop description:
+  // a reference must not affect reducer orientation or any take-out.
+  final String scanRef;
 
   /// Elbow specification — only set on elbow90 / elbow45 components.
   /// `dn` is nominal diameter in mm (15..600); `cteMm` is the centre-to-end
@@ -444,6 +469,10 @@ class _Comp implements _Item, SketchComponent, SketchSpatialTee {
   @override
   final int? dn;
   final _ElbowSubtype? elbowSubtype;
+  _Tool get dimensionTool => isElbow ? elbowSubtype?.tool ?? t : t;
+  bool get hasScanTag => scanRef.isNotEmpty && (dn ?? 0) > 0 &&
+      (isElbow || t == _Tool.tee || t == _Tool.reducer);
+  bool get hasElbowDimension => isElbow && (cteMm ?? 0) > 0;
   bool get shortRadius => elbowSubtype == _ElbowSubtype.sr90 || elbowSubtype == _ElbowSubtype.sr45;
   @override
   final int? cteMm;
@@ -470,6 +499,8 @@ class _Comp implements _Item, SketchComponent, SketchSpatialTee {
   final IsoSpatialTee? spatialTee;
   final IsoSpatialElbow? spatialBend;
   final IsoSpatialVector? spatialDirection;
+  // Only markers created by a reducer may follow its edits.
+  final bool reducerWeld;
 
   const _Comp(
     this.pos,
@@ -477,6 +508,7 @@ class _Comp implements _Item, SketchComponent, SketchSpatialTee {
     this.dir = 0,
     this.dir2,
     this.label = '',
+    this.scanRef = '',
     this.dn,
     this.elbowSubtype,
     this.cteMm,
@@ -487,6 +519,7 @@ class _Comp implements _Item, SketchComponent, SketchSpatialTee {
     this.spatialTee,
     this.spatialBend,
     this.spatialDirection,
+    this.reducerWeld = false,
   });
 
   // Rotating the symbol is a manual orientation edit. Invalidate its spatial
@@ -495,6 +528,7 @@ class _Comp implements _Item, SketchComponent, SketchSpatialTee {
       dir: (dir + 1) % 6,
       dir2: dir2 == null ? null : (dir2! + 1) % 6,
       label: label,
+      scanRef: scanRef,
       dn: dn,
       elbowSubtype: elbowSubtype,
       cteMm: cteMm,
@@ -505,10 +539,11 @@ class _Comp implements _Item, SketchComponent, SketchSpatialTee {
 
   _Comp withElbowSpec({int? dn, _ElbowSubtype? subtype, int? cte}) => _Comp(
         pos,
-        t,
+        subtype?.tool ?? t,
         dir: dir,
         dir2: dir2,
         label: label,
+        scanRef: scanRef,
         dn: dn,
         elbowSubtype: subtype,
         cteMm: cte,
@@ -532,6 +567,7 @@ class _Comp implements _Item, SketchComponent, SketchSpatialTee {
         dir: dir,
         dir2: dir2,
         label: label ?? this.label,
+        scanRef: scanRef,
         dn: dn,
         elbowSubtype: null,
         cteMm: cte,
@@ -552,6 +588,7 @@ class _Comp implements _Item, SketchComponent, SketchSpatialTee {
         dir: dir,
         dir2: dir2,
         label: label,
+        scanRef: scanRef,
         dn: dn,
         elbowSubtype: null,
         cteMm: cte,
@@ -569,6 +606,7 @@ class _Comp implements _Item, SketchComponent, SketchSpatialTee {
           dir: branch,
           dir2: run,
           label: label,
+          scanRef: scanRef,
           dn: dn,
           dnOut: dnOut,
           cteMm: cteMm,
@@ -587,6 +625,7 @@ class _Comp implements _Item, SketchComponent, SketchSpatialTee {
   /// no args would clear them — caller is responsible for passing the full
   /// captured spec).
   _Comp withPhysicalSpec({
+    String? label,
     required int? dn,
     int? dnOut,
     int? physicalLengthMm,
@@ -598,7 +637,8 @@ class _Comp implements _Item, SketchComponent, SketchSpatialTee {
         t,
         dir: dir,
         dir2: dir2,
-        label: label,
+        label: label ?? this.label,
+        scanRef: scanRef,
         dn: dn,
         elbowSubtype: elbowSubtype,
         cteMm: cteMm,
@@ -615,6 +655,7 @@ class _Comp implements _Item, SketchComponent, SketchSpatialTee {
       dir: dir,
       dir2: dir2,
       label: label,
+      scanRef: scanRef,
       dn: dn,
       elbowSubtype: elbowSubtype,
       cteMm: cteMm,
@@ -702,7 +743,18 @@ bool _hasSpatialSlope(_Seg seg) {
   final v=seg.spatialDirection;
   return v!=null && [v.i,v.ii,v.iii].where((n)=>n.abs()>1e-8).length>1;
 }
-String _pipeAxisTagText(_Seg seg,_AxisMapping? mapping)=>_hasSpatialSlope(seg) ? '3D' : _axisTagText(seg.a,seg.b,mapping);
+String _pipeAxisTagText(_Seg seg, _AxisMapping? mapping, {required bool reversed}) {
+  if (_hasSpatialSlope(seg)) {
+    if (mapping == null) return '3D';
+    final axes = IsoNorthMapping.fromNorthDir(_isoHeadings.indexOf(mapping.northVec));
+    if (axes == null) return '3D';
+    final ray = axes.toGeographic(seg.spatialDirection!);
+    return directionLabelOf(reversed ? -ray : ray, PipeSceneFrame.geographic);
+  }
+  return reversed
+      ? _axisTagText(seg.b, seg.a, mapping)
+      : _axisTagText(seg.a, seg.b, mapping);
+}
 
 /// 6 iso headings as unit vectors. Index = N arrow `dir` after the symbol
 /// refactor (dir=0 is +I = right). Cycling `dir` by 60° walks around the
@@ -943,16 +995,19 @@ class _AxisMapping {
 // ─── Screen ───────────────────────────────────────────────────────────────────
 
 class IsoNotebookScreen extends StatelessWidget {
-  const IsoNotebookScreen({super.key});
+  const IsoNotebookScreen({super.key, this.drawingId});
+  final String? drawingId;
   @override
   Widget build(BuildContext context) => ListenableBuilder(
       listenable: AccountService.instance,
       builder: (context, _) => _IsoNotebookContent(
-          key: ValueKey(AccountService.instance.sessionRevision)));
+          drawingId: drawingId,
+          key: ValueKey((AccountService.instance.sessionRevision, drawingId))));
 }
 
 class _IsoNotebookContent extends StatefulWidget {
-  const _IsoNotebookContent({super.key});
+  const _IsoNotebookContent({super.key, this.drawingId});
+  final String? drawingId;
   @override
   State<_IsoNotebookContent> createState() => _IsoState();
 }
@@ -1114,21 +1169,37 @@ class _IsoState extends State<_IsoNotebookContent> {
   double _viewScale = 1.0;
 
   // The outer scaffold consumes keyboard insets. Follow the actual canvas
-  // until the user moves or edits an automatically framed drawing.
-  ({int version, Size size, double scale, Offset offset})? _autoFrame;
+  // while the camera remains at its fitted position. Editing a fitting
+  // does not change the camera. Pan, zoom and locating a pipe take priority.
+  ({Size size, double scale, Offset offset, _Seg? pipe})? _autoFrame;
+
+  _Seg? get _framedPipe {
+    final frame = _autoFrame;
+    if (frame == null || frame.scale != _viewScale || frame.offset != _viewOffset ||
+        !identical(frame.pipe, _locatedPipe)) {
+      return null;
+    }
+    return frame.pipe;
+  }
 
   void _fitOnLayout(Size size) {
     final frame = _autoFrame;
     if (frame == null || frame.size == size || size.isEmpty) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || _disposing || _autoFrame != frame) return;
-      if (_version != frame.version || _viewScale != frame.scale ||
+      if (_viewScale != frame.scale ||
           _viewOffset != frame.offset || _dragA != null || _pinching ||
-          _locatedPipe != null || _canvasPointerStarts.isNotEmpty) {
+          !identical(_locatedPipe, frame.pipe) || _canvasPointerStarts.isNotEmpty) {
         _autoFrame = null;
         return;
       }
-      _fitDrawing();
+      // A focused run follows the available area after rotation or a
+      // toolbar resize, unless the fitter has moved the view manually.
+      if (frame.pipe case final pipe?) {
+        _locatePipe(pipe, _locatedProgress);
+      } else {
+        _fitDrawing();
+      }
     });
   }
 
@@ -1536,11 +1607,18 @@ class _IsoState extends State<_IsoNotebookContent> {
     try {
       IsoDrawingRecord? record;
       try {
-        record = await _drawingDao.latest();
+        final id = widget.drawingId;
+        record = id == null ? await _drawingDao.latest() : await _drawingDao.getById(id);
       } catch (e) {
         debugPrint('ISO notebook: reading the last sketch failed: $e');
       }
-      if (!mounted || record == null) return;
+      if (!mounted) return;
+      if (record == null) {
+        if (widget.drawingId != null) {
+          _snack(_tr('Nie udało się otworzyć tego szkicu.', 'Could not open this sketch.'));
+        }
+        return;
+      }
       // The fitter started drawing before the read came back: the fresh work
       // wins; the stored sketch stays untouched under "Saved sketches".
       if (_editSeq > 0) return;
@@ -1899,7 +1977,7 @@ class _IsoState extends State<_IsoNotebookContent> {
     final bounds = _drawingBounds();
     if (bounds == null || _disposing || !mounted) return;
     if (size == null || size.isEmpty) {
-      _autoFrame = (version: _version, size: Size.zero, scale: _viewScale, offset: _viewOffset);
+      _autoFrame = (size: Size.zero, scale: _viewScale, offset: _viewOffset, pipe: null);
       return;
     }
     final canvas = Offset.zero & size;
@@ -1911,13 +1989,14 @@ class _IsoState extends State<_IsoNotebookContent> {
       canvas.right - horizontalInset,
       canvas.bottom - verticalInset,
     );
-    final drawing = bounds.inflate(42);
+    final compact = _pipes.any((p) => (p.b - p.a).distance <= _s * 2.01);
+    final drawing = bounds.inflate(compact ? 90 : 42);
     final scale = math.min(2.0, math.min(area.width / drawing.width, area.height / drawing.height));
     if (!scale.isFinite || scale <= 0) return;
     setState(() {
       _viewScale = scale;
       _viewOffset = area.center - drawing.center * scale;
-      _autoFrame = (version: _version, size: size, scale: scale, offset: _viewOffset);
+      _autoFrame = (size: size, scale: scale, offset: _viewOffset, pipe: null);
     });
   }
 
@@ -1925,14 +2004,14 @@ class _IsoState extends State<_IsoNotebookContent> {
     final size = _canvasSize;
     if (size == null || size.isEmpty || !_items.contains(pipe)) return;
     final bounds = Rect.fromPoints(pipe.a, pipe.b).inflate(26);
-    final reserve = progress == null ? 0.0 : math.min(68.0, size.height * .25);
     final scale = math.min(3.0, math.min(size.width * .84 / bounds.width,
-        (size.height - reserve) * .62 / bounds.height));
+        size.height * .62 / bounds.height));
     setState(() {
       _locatedPipe = pipe;
       _locatedProgress = progress;
       _viewScale = scale;
-      _viewOffset = size.center(Offset(0, -reserve / 2)) - bounds.center * scale;
+      _viewOffset = size.center(Offset.zero) - bounds.center * scale;
+      _autoFrame = (size: size, scale: scale, offset: _viewOffset, pipe: pipe);
     });
   }
 
@@ -2344,7 +2423,7 @@ class _IsoState extends State<_IsoNotebookContent> {
   /// for headings that already have a weld within tolerance — keeps undo /
   /// redo idempotent and prevents stacking when the user redraws over a
   /// junction. Each weld gets the next global W-NNN number via [_nextWeldNo].
-  void _addAutoWeldsAt(Offset junction, List<int> dirs) {
+  void _addAutoWeldsAt(Offset junction, List<int> dirs, {bool reducer = false}) {
     for (final dir in dirs) {
       if (dir < 0 || dir >= _isoHeadings.length) continue;
       final h = _isoHeadings[dir];
@@ -2356,7 +2435,7 @@ class _IsoState extends State<_IsoNotebookContent> {
           it is _Comp && it.t.isWeld && (it.pos - pos).distance < _s * 0.3);
       if (exists) continue;
       _items.add(
-        _Comp(pos, _Tool.weld, dir: dir, label: '${_nextWeldNo()}'),
+        _Comp(pos, _Tool.weld, dir: dir, label: '${_nextWeldNo()}', reducerWeld: reducer),
       );
     }
   }
@@ -2511,32 +2590,27 @@ class _IsoState extends State<_IsoNotebookContent> {
     required int dir,
     required EndConnection endA,
     required EndConnection endB,
+    bool reducer = false,
   }) {
     final back = (dir + 3) % 6;
     if (endA.producesWeld && _pipeTouches(pos)) {
-      _addAutoWeldsAt(pos, [back]);
+      _addAutoWeldsAt(pos, [back], reducer: reducer);
     }
     if (endB.producesWeld && _pipeTouches(pos)) {
-      _addAutoWeldsAt(pos, [dir]);
+      _addAutoWeldsAt(pos, [dir], reducer: reducer);
     }
   }
 
-  /// Walks the segment graph from each reducer outward, rewriting the DN on
-  /// every pipe-side reachable through a non-reducer body so the downstream
-  /// reads the reducer's outlet DN. Idempotent — re-runs after every mutation
-  /// that adds a reducer / pipe.
-  ///
-  /// Implementation is intentionally minimal: each pipe segment gets a
-  /// derived `inferredDnAt(endpoint)` via a BFS that stops at any physical
-  /// component carrying `dnOut`. We don't store inferred DN on the segment
-  /// (segments are immutable) — `_cutListLines` queries this on demand.
+  /// Size at the connected port, independent of the order of pipe points.
   int? _inferredDnFor(_Seg seg) =>
       sketchInferredDn(seg, _comps, _s * 0.45, pipes: _pipes);
 
   /// Return 0..5 — the index into [_isoHeadings] whose unit vector best
   /// aligns with [v]. Used to convert a free vector (the pipe's outgoing
   /// direction) into one of the 6 iso ends.
-  int _closestIsoHeading(Offset v) {
+  int _closestIsoHeading(Offset v) => symbolHeading(v);
+
+  static int symbolHeading(Offset v) {
     final len = v.distance;
     if (len < 0.01) return 0;
     final u = Offset(v.dx / len, v.dy / len);
@@ -2577,12 +2651,13 @@ class _IsoState extends State<_IsoNotebookContent> {
     return best + 1;
   }
 
-  Future<void> _editPipeDimension(_Seg seg, {bool newPipe = false}) async {
+  Future<void> _editPipeDimension(_Seg seg, {bool newPipe = false, String? pipeLabel}) async {
     final res = await _askCalc(seg.calc,
-        slope: seg.slope, insulated: seg.insulated, segA: seg.a, segB: seg.b, newPipe: newPipe);
+        pipeLabel: pipeLabel, slope: seg.slope, insulated: seg.insulated, segA: seg.a, segB: seg.b, newPipe: newPipe);
     if (res == null || !mounted || _sessionFrozen) return;
     final index = _items.indexOf(seg);
     if (index < 0) return;
+    final keepFocus = identical(_framedPipe, seg);
     _push();
     final updated = res.remove
         ? seg.withCalc(null).withSlope('').withInsulated(false)
@@ -2591,7 +2666,12 @@ class _IsoState extends State<_IsoNotebookContent> {
       _items[index] = updated;
       if (identical(_locatedPipe, seg)) _locatedPipe = updated;
     });
-    if (updated.calc != null) _keepPipeAboveSummary(updated);
+    if (keepFocus) {
+      // The corrected run has a new identity but still owns the close-up.
+      _locatePipe(updated, null);
+    } else if (updated.calc != null) {
+      _keepPipeAboveSummary(updated);
+    }
   }
 
   // Only a single, axial pipe has an unambiguous inlet at this point.
@@ -2897,12 +2977,28 @@ class _IsoState extends State<_IsoNotebookContent> {
       (it) => it is _Comp && (it.pos - pt).distance < _s * 0.45,
     );
     if (idx >= 0) {
-      // Elbows open a spec sheet (DN / type / CTE) — that's the data
-      // CUT-list math needs. Tap-rotate stays available via long-press
-      // (long-press already deletes; we keep simple double-tap rotation
-      // intentional via a second tap on a non-elbow comp). For non-elbow
-      // components, simple tap rotates as before.
       final comp = _items[idx] as _Comp;
+      if (comp.t == _Tool.reducer) {
+        final spec = await _askReducerSpec(existing: comp);
+        if (!mounted || spec == null || _sessionFrozen ||
+            idx >= _items.length || !identical(comp, _items[idx])) {
+          return;
+        }
+        final changed = comp.withPhysicalSpec(
+          label: spec.label,
+          dn: spec.dnIn,
+          dnOut: spec.dnOut,
+          physicalLengthMm: spec.physicalLengthMm,
+          endA: comp.endA,
+          endB: comp.endB,
+        );
+        _push();
+        _mutate(() {
+          _items[idx] = spec.rotate ? changed.rotate() : changed;
+          if (spec.rotate) _updateReducerWelds(comp, rotate: true);
+        });
+        return;
+      }
       if (comp.isElbow) {
         await _editElbowSpec(idx);
         return;
@@ -2933,26 +3029,7 @@ class _IsoState extends State<_IsoNotebookContent> {
     }
 
     if (_tool == _Tool.reducer) {
-      final spec = await _askReducerSpec();
-      if (spec == null || !mounted) return;
-      _push();
-      _mutate(() {
-        _items.add(
-          _Comp(pt, _tool, label: spec.label).withPhysicalSpec(
-            dn: spec.dnIn,
-            dnOut: spec.dnOut,
-            physicalLengthMm: spec.physicalLengthMm,
-            endA: EndConnection.buttWeld,
-            endB: EndConnection.buttWeld,
-          ),
-        );
-        _addPhysicalCompWelds(
-          pos: pt,
-          dir: 0,
-          endA: EndConnection.buttWeld,
-          endB: EndConnection.buttWeld,
-        );
-      });
+      await _addReducerAt(pt);
       return;
     }
 
@@ -3053,18 +3130,138 @@ class _IsoState extends State<_IsoNotebookContent> {
     return best;
   }
 
+  Future<bool> _addReducerAt(Offset pt) async {
+    final joint = sketchBareTransition(pt, _comps, _s * .45, _pipes);
+    final version = _version;
+    final pipes = _pipes;
+    String label(SketchPipe pipe) =>
+        sketchPipeLabel(pipes.indexWhere((item) => identical(item, pipe)) + 1);
+    final spec = await _askReducerSpec(
+      large: joint?.large,
+      small: joint?.small,
+      inletLabel: joint == null ? null : label(joint.largePipe),
+      outletLabel: joint == null ? null : label(joint.smallPipe),
+    );
+    if (spec == null || !mounted || version != _version || _sessionFrozen) {
+      return false;
+    }
+    final dir = joint == null ? 0 : _closestIsoHeading(joint.outlet);
+    _push();
+    _mutate(() {
+      _items.add(
+        _Comp(pt, _Tool.reducer, dir: dir, label: spec.label).withPhysicalSpec(
+          dn: spec.dnIn,
+          dnOut: spec.dnOut,
+          physicalLengthMm: spec.physicalLengthMm,
+          endA: EndConnection.buttWeld,
+          endB: EndConnection.buttWeld,
+        ),
+      );
+      _addPhysicalCompWelds(
+        pos: pt,
+        dir: dir,
+        reducer: true,
+        endA: EndConnection.buttWeld,
+        endB: EndConnection.buttWeld,
+      );
+    });
+    return true;
+  }
+
+  void _updateReducerWelds(_Comp reducer, {required bool rotate}) {
+    for (var i = _items.length - 1; i >= 0; i--) {
+      final w = _items[i];
+      if (w is! _Comp || !w.reducerWeld || w.t != _Tool.weld ||
+          w.dir % 3 != reducer.dir % 3) {
+        continue;
+      }
+      final anchor = w.pos - _isoHeadings[w.dir] * (_s * .55);
+      if ((anchor - reducer.pos).distance > .01) continue;
+      if (rotate) {
+        final dir = (w.dir + 1) % 6;
+        final pos = reducer.pos + _isoHeadings[dir] * (_s * .55);
+        // A handwritten inspection tag or another fitting's marker owns
+        // its position. Never move or duplicate it with the reducer.
+        if (_items.any((other) => other is _Comp && other.t.isWeld &&
+            !identical(other, w) && (other.pos - pos).distance < _s * .3)) {
+          _items.removeAt(i);
+        } else {
+          _items[i] = _Comp(pos, _Tool.weld, dir: dir,
+              label: w.label, reducerWeld: true);
+        }
+      } else {
+        _items.removeAt(i);
+      }
+    }
+    // When the reducer rotates away from a shared position, supply the
+    // missing marker again. The regular insertion path checks both ends.
+    if (rotate) {
+      _addPhysicalCompWelds(
+        pos: reducer.pos,
+        dir: (reducer.dir + 1) % 6,
+        endA: reducer.endA ?? EndConnection.buttWeld,
+        endB: reducer.endB ?? EndConnection.buttWeld,
+        reducer: true,
+      );
+    }
+  }
+
   void _longPress(LongPressStartDetails d) {
     _sketchController._finishNow();
     if (_panMode) return;
     final raw = _toWorld(d.localPosition);
-    final pt = _snap(raw);
-    final compIdx = _items.indexWhere(
-      (it) => it is _Comp && (it.pos - pt).distance < _s * 0.6,
-    );
+    // Weld markers sit between grid points. Snapping the finger before
+    // hit-testing can erase a nearby annotation instead of the fitting.
+    var compIdx = -1;
+    var nearest = _s * .6;
+    for (var i = 0; i < _items.length; i++) {
+      final item = _items[i];
+      if (item is! _Comp) continue;
+      final distance = (item.pos - raw).distance;
+      if (distance < nearest) {
+        nearest = distance;
+        compIdx = i;
+      }
+    }
     if (compIdx >= 0) {
       _push();
-      _mutate(() => _items.removeAt(compIdx));
-      _toastDeleted(_tr('Komponent usunięty', 'Component deleted'));
+      var review = false;
+      _mutate(() {
+        final removed = _items.removeAt(compIdx) as _Comp;
+        if (removed.t != _Tool.reducer) return;
+        _updateReducerWelds(removed, rotate: false);
+        // The two face measurements do not become free-end measurements
+        // just because the physical reducer disappeared. Keep the numbers
+        // for review and restore both the part and its dimensions on undo.
+        final tol = _s * .45;
+        final remaining = _items.whereType<_Comp>().toList(growable: false);
+        for (var i = 0; i < _items.length; i++) {
+          final seg = _items[i];
+          if (seg is! _Seg || seg.t != _Tool.pipe) continue;
+          final calc = seg.calc;
+          if (calc == null || calc.isReference) continue;
+          final atA = (seg.a - removed.pos).distance < tol;
+          final atB = (seg.b - removed.pos).distance < tol;
+          if (!atA && !atB &&
+              sketchMidPhysicals(seg, [removed], tol).isEmpty) {
+            continue;
+          }
+          final stops = sketchDefaultStops(seg, remaining, tol);
+          final a = atA ? stops.a : calc.stopA ?? stops.a;
+          final b = atB ? stops.b : calc.stopB ?? stops.b;
+          _items[i] = seg.withCalc(_CutCalc(calc.iso,
+              needsCheck: true,
+              deducts: calc.deducts,
+              ref: _dimRefForStops(a, b) ?? calc.ref,
+              stopA: a,
+              stopB: b));
+          review = true;
+        }
+      });
+      _toastDeleted(review
+          ? _tr('Usunięto redukcję. Sprawdź wymiary sąsiednich rur.',
+              'Reducer removed. Check the adjacent pipe dimensions.')
+          : _tr('Komponent usunięty', 'Component deleted'));
       return;
     }
     final noteIdx = _items.indexWhere(
@@ -3103,7 +3300,8 @@ class _IsoState extends State<_IsoNotebookContent> {
 
   // ── dimension + cut-calc dialog ─────────────────────────────────────────────
   Future<_CalcResult?> _askCalc(_CutCalc? current,
-      {String slope = '',
+      {String? pipeLabel,
+      String slope = '',
       bool insulated = false,
       required Offset segA,
       required Offset segB,
@@ -3421,16 +3619,18 @@ class _IsoState extends State<_IsoNotebookContent> {
                           child: Row(children: [
                             Icon(warning ? Icons.info_outline : Icons.straighten, size: 19),
                             const SizedBox(width: 8),
-                            Expanded(child: Text(summary)),
+                            Expanded(child: Text(pipeLabel == null ? summary : '$pipeLabel · $summary')),
                             const SizedBox(width: 4),
                             Icon(Icons.keyboard_hide_outlined, size: 20,
                                 semanticLabel: _tr('Ukryj klawiaturę i pokaż szczegóły',
                                     'Hide keyboard and show details')),
                           ]),
                         )
-                      : Text(compact
-                          ? _tr('Wymiar ISO', 'ISO dimension')
-                          : _tr('Wymiar / cięcie odcinka', 'Segment dimension / cut')),
+                      : Text(pipeLabel != null
+                          ? '$pipeLabel · ${_tr("Wymiar ISO", "ISO dimension")}'
+                          : compact
+                              ? _tr('Wymiar ISO', 'ISO dimension')
+                              : _tr('Wymiar / cięcie odcinka', 'Segment dimension / cut')),
                 ),
                 if (current != null)
                   _RemoveHeaderButton(
@@ -4136,7 +4336,7 @@ class _IsoState extends State<_IsoNotebookContent> {
     // standard ASME table value. Saves a typing pass on prefab jobs that
     // have a dozen DN50 LR 90 elbows.
     final initialCte =
-        comp.cteMm ?? (comp.shortRadius ? null : _recallCompDim(comp.t, dn)) ?? _stdCte(dn, subtype);
+        comp.cteMm ?? (comp.shortRadius ? null : _recallCompDim(comp.dimensionTool, dn)) ?? _stdCte(dn, subtype);
     var cteText = initialCte > 0 ? '$initialCte' : '';
 
     void refillCte() {
@@ -4340,13 +4540,14 @@ class _IsoState extends State<_IsoNotebookContent> {
         if (next % 3 == inlet % 3) next = (next + 1) % 6;
         _mutate(() => _items[idx] = _Comp(comp.pos, comp.t,
             dir: inlet, dir2: next, label: comp.label, dn: comp.dn,
+            scanRef: comp.scanRef,
             elbowSubtype: comp.elbowSubtype, cteMm: comp.cteMm));
       }
       return;
     }
     final cteParsed = int.tryParse(cteText.trim());
     if (cteParsed != null && (subtype == _ElbowSubtype.lr90 || subtype == _ElbowSubtype.lr45)) {
-      _rememberCompDim(comp.t, dn, cteParsed);
+      _rememberCompDim(subtype.tool, dn, cteParsed);
     }
     _mutate(() => _items[idx] = comp.withElbowSpec(
           dn: dn,
@@ -4363,20 +4564,19 @@ class _IsoState extends State<_IsoNotebookContent> {
     80: 89, 100: 102, 150: 140, 200: 152, 250: 178, 300: 203,
   };
 
-  Future<({int dnIn, int dnOut, int physicalLengthMm, String label})?>
-      _askReducerSpec() async {
-    int from = 100;
-    int to = 50;
-    // 0 = concentric, 1 = eccentric flat-top (pump discharge / steam main),
-    // 2 = eccentric flat-bottom (horizontal pump suction — prevents vapor
-    // pockets per API 686 §6.5.2). Suffixed to the label so the painter and
-    // BOM both see the geometry choice.
-    int eccentric = 0;
-    final lenCtrl = TextEditingController(
-        text: '${_reducerLenDefault[from] ?? 100}');
-    try {
-      return await showOwnerBoundBottomSheet<
-          ({int dnIn, int dnOut, int physicalLengthMm, String label})>(
+  Future<({int dnIn, int dnOut, int physicalLengthMm, String label, bool rotate})?>
+      _askReducerSpec({_Comp? existing, int? large, int? small,
+          String? inletLabel, String? outletLabel}) async {
+    int from = existing?.dn ?? large ?? 100;
+    int to = existing?.dnOut ?? small ?? 50;
+    final sizes = {..._reducerLenDefault.keys, from, to}.toList()..sort();
+    final previous = existing?.label ?? '';
+    int eccentric = previous.endsWith('ECC↑') ? 1 : previous.endsWith('ECC↓') ? 2 : 0;
+    var length = (existing?.physicalLengthMm ?? _reducerLenDefault[from])?.toString() ?? '';
+    bool customLength = existing?.physicalLengthMm != null;
+    bool validLength() => (int.tryParse(length) ?? 0) > 0 && length.length <= 4;
+    bool valid() => from > to && to > 0 && validLength();
+    final saved = await showOwnerBoundBottomSheet<bool>(
         context: context,
         backgroundColor: Theme.of(context).colorScheme.surface,
         shape: const RoundedRectangleBorder(
@@ -4394,7 +4594,7 @@ class _IsoState extends State<_IsoNotebookContent> {
                   top: 16,
                   bottom: 16 + MediaQuery.of(bctx).viewInsets.bottom,
                 ),
-                child: Column(
+                child: SingleChildScrollView(child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -4403,20 +4603,31 @@ class _IsoState extends State<_IsoNotebookContent> {
                             fontSize: 14,
                             fontWeight: FontWeight.w800,
                             color: cs.onSurface)),
+                    if (large != null && small != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: Text(_tr(
+                            'DN i kierunek z sąsiednich rur. Sprawdź na rysunku oba wymiary do czół redukcji.',
+                            'Sizes and direction from adjacent pipes. Check both face measurements on the drawing.'),
+                            style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant)),
+                      ),
                     const SizedBox(height: 8),
                     Row(children: [
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(_tr('z (większy)', 'from (larger)'),
+                            Text(inletLabel == null
+                                ? _tr('z (większy)', 'from (larger)')
+                                : _tr('$inletLabel · większe DN', '$inletLabel · larger DN'),
                                 style: TextStyle(
                                     fontSize: 10,
                                     color: cs.onSurfaceVariant)),
                             DropdownButton<int>(
                               isExpanded: true,
+                              key: const ValueKey('iso-reducer-large'),
                               value: from,
-                              items: const [15, 20, 25, 32, 40, 50, 65, 80, 100, 150, 200, 250, 300]
+                              items: sizes
                                   .map((d) => DropdownMenuItem(
                                       value: d, child: Text('DN$d')))
                                   .toList(),
@@ -4424,8 +4635,9 @@ class _IsoState extends State<_IsoNotebookContent> {
                                 if (v == null) return;
                                 setLocal(() {
                                   from = v;
-                                  lenCtrl.text =
-                                      '${_reducerLenDefault[v] ?? 100}';
+                                  if (!customLength) {
+                                    length = _reducerLenDefault[v]?.toString() ?? '';
+                                  }
                                 });
                               },
                             ),
@@ -4433,24 +4645,23 @@ class _IsoState extends State<_IsoNotebookContent> {
                         ),
                       ),
                       const SizedBox(width: 12),
-                      Text('→',
-                          style: TextStyle(
-                              fontSize: 22,
-                              color: cs.primary,
-                              fontWeight: FontWeight.bold)),
+                      Icon(Icons.arrow_forward, color: cs.primary, size: 22),
                       const SizedBox(width: 12),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(_tr('do (mniejszy)', 'to (smaller)'),
+                            Text(outletLabel == null
+                                ? _tr('do (mniejszy)', 'to (smaller)')
+                                : _tr('$outletLabel · mniejsze DN', '$outletLabel · smaller DN'),
                                 style: TextStyle(
                                     fontSize: 10,
                                     color: cs.onSurfaceVariant)),
                             DropdownButton<int>(
                               isExpanded: true,
+                              key: const ValueKey('iso-reducer-small'),
                               value: to,
-                              items: const [15, 20, 25, 32, 40, 50, 65, 80, 100, 150, 200, 250, 300]
+                              items: sizes
                                   .map((d) => DropdownMenuItem(
                                       value: d, child: Text('DN$d')))
                                   .toList(),
@@ -4462,13 +4673,22 @@ class _IsoState extends State<_IsoNotebookContent> {
                         ),
                       ),
                     ]),
+                    if (to >= from)
+                      Text(_tr('Drugie DN musi być mniejsze od pierwszego.',
+                               'The second DN must be smaller than the first.'),
+                          style: TextStyle(color: cs.error)),
                     const SizedBox(height: 12),
                     Text(_tr('Długość redukcji (mm)', 'Reducer length (mm)'),
                         style: TextStyle(
                             fontSize: 11, color: cs.onSurfaceVariant)),
                     const SizedBox(height: 4),
-                    TextField(
-                      controller: lenCtrl,
+                    TextFormField(
+                      key: ValueKey(from),
+                      initialValue: length,
+                      onChanged: (v) => setLocal(() {
+                        customLength = true;
+                        length = v;
+                      }),
                       keyboardType: numberKeyboard(decimal: false),
                       inputFormatters: [
                         FilteringTextInputFormatter.digitsOnly,
@@ -4477,82 +4697,78 @@ class _IsoState extends State<_IsoNotebookContent> {
                       decoration: InputDecoration(
                         isDense: true,
                         hintText: _tr('np. 76', 'e.g. 76'),
-                        helperText: _tr(
-                            'Zakres 1–9999 mm. Domyślne z ASME B16.9 — popraw jeśli inna klasa.',
-                            'Range 1–9999 mm. Defaults from ASME B16.9 — adjust for other classes.'),
-                        helperMaxLines: 2,
+                        errorText: !validLength()
+                            ? _tr('Wpisz 1–9999 mm', 'Enter 1–9999 mm') : null,
                       ),
                     ),
+                    const SizedBox(height: 16),
+                    Text(_tr(
+                        'Sprawdź długość między czołami dla wybranych DN.',
+                        'Check the face-to-face length for these sizes.'),
+                        style: TextStyle(color: cs.onSurfaceVariant, fontSize: 12)),
                     const SizedBox(height: 12),
                     Text(_tr('Typ', 'Type'),
                         style: TextStyle(
                             fontSize: 11, color: cs.onSurfaceVariant)),
                     const SizedBox(height: 4),
-                    SegmentedButton<int>(
-                      segments: [
-                        ButtonSegment(
-                            value: 0,
-                            label: Text(_tr('Koncentryczna', 'Concentric'),
-                                style: const TextStyle(fontSize: 11))),
-                        ButtonSegment(
-                            value: 1,
-                            label: Text(_tr('Ekscent. ↑', 'Ecc. flat top'),
-                                style: const TextStyle(fontSize: 11))),
-                        ButtonSegment(
-                            value: 2,
-                            label: Text(_tr('Ekscent. ↓', 'Ecc. flat bot'),
-                                style: const TextStyle(fontSize: 11))),
+                    Wrap(
+                      spacing: 6,
+                      children: [
+                        for (final (id, name) in [
+                          _tr('Koncentryczna', 'Concentric'),
+                          _tr('Płaska góra', 'Flat top'),
+                          _tr('Płaski dół', 'Flat bottom'),
+                        ].indexed)
+                          ChoiceChip(
+                            label: Text(name),
+                            selected: eccentric == id,
+                            onSelected: (_) => setLocal(() => eccentric = id),
+                          ),
                       ],
-                      selected: {eccentric},
-                      onSelectionChanged: (s) =>
-                          setLocal(() => eccentric = s.first),
-                      showSelectedIcon: false,
                     ),
                     const SizedBox(height: 12),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.end,
+                    Wrap(
+                      alignment: WrapAlignment.end,
+                      spacing: 8,
                       children: [
+                        if (existing != null)
+                          TextButton.icon(
+                            onPressed: valid() ? () => Navigator.pop(bctx, false) : null,
+                            icon: const Icon(Icons.rotate_left),
+                            label: Text(_tr('Obróć (60°)', 'Rotate (60°)')),
+                          ),
                         TextButton(
-                          onPressed: () => Navigator.pop(bctx, null),
+                          onPressed: () => Navigator.pop(bctx),
                           child: Text(_tr('Anuluj', 'Cancel')),
                         ),
-                        const SizedBox(width: 8),
-                        ElevatedButton(
-                          onPressed: () {
-                            final hi = from > to ? from : to;
-                            final lo = from > to ? to : from;
-                            final len = int.tryParse(lenCtrl.text.trim());
-                            if (len == null || len <= 0) return;
-                            // Suffix only when eccentric — keeps the legacy
-                            // "DNx→DNy · L mm" label untouched for concentric
-                            // so the BOM hashes (which split on label) do not
-                            // shift for existing drawings.
-                            final eccSfx = switch (eccentric) {
-                              1 => ' · ECC↑',
-                              2 => ' · ECC↓',
-                              _ => '',
-                            };
-                            Navigator.pop(bctx, (
-                              dnIn: hi,
-                              dnOut: lo,
-                              physicalLengthMm: len,
-                              label: 'DN$hi→DN$lo · $len mm$eccSfx',
-                            ));
-                          },
-                          child: const Text('OK'),
+                        FilledButton(
+                          key: const ValueKey('iso-reducer-save'),
+                          onPressed: valid() ? () => Navigator.pop(bctx, true) : null,
+                          child: Text(_tr('Zapisz', 'Save')),
                         ),
                       ],
                     ),
                   ],
-                ),
+                )),
               ),
             ),
           );
         },
       );
-    } finally {
-      lenCtrl.dispose();
-    }
+    if (saved == null) return null;
+    final mm = int.tryParse(length) ?? 0;
+    final suffix = switch (eccentric) {
+      1 => ' · ECC↑',
+      2 => ' · ECC↓',
+      _ => '',
+    };
+    return (
+      dnIn: from,
+      dnOut: to,
+      physicalLengthMm: mm,
+      label: 'DN$from→DN$to · $mm mm$suffix',
+      rotate: !saved,
+    );
   }
 
   static const List<int> _dnChoices = kIsoNotebookDnChoices;
@@ -5106,14 +5322,27 @@ class _IsoState extends State<_IsoNotebookContent> {
     _lastDnByTool[t] = dn;
   }
 
-  int? _recallCompDim(_Tool t, int dn) => _compDimCache[(t, dn)];
+  int? _recallCompDim(_Tool t, int dn) {
+    final automatic = _compDimCache[(t, dn)];
+    if (automatic == null) return null;
+    // Two custom take-outs of the same size do not define a safe default.
+    if (t == _Tool.elbow90 || t == _Tool.elbow45) {
+      for (final c in _comps) {
+        if (c.dimensionTool == t && c.dn == dn && !c.shortRadius &&
+            c.hasElbowDimension && c.cteMm != automatic) {
+          return null;
+        }
+      }
+    }
+    return automatic;
+  }
 
   /// Returns the cached (DN, CTE) for [t] using the last DN the fitter
   /// typed — null if no value has been entered for this tool class yet.
   ({int dn, int value})? _autoFillFor(_Tool t) {
     final dn = _lastDnByTool[t];
     if (dn == null) return null;
-    final v = _compDimCache[(t, dn)];
+    final v = _recallCompDim(t, dn);
     if (v == null) return null;
     return (dn: dn, value: v);
   }
@@ -5360,14 +5589,12 @@ class _IsoState extends State<_IsoNotebookContent> {
       }
       return null;
     }
-    final skipped = plan.skipped.length;
-    _snack(skipped == 0
-        ? _tr('Utworzono projekt: ${plan.segments.length} segm.',
-            'Project created: ${plan.segments.length} segments.')
-        : _tr('Utworzono projekt: ${plan.segments.length} segm. '
-              '$skipped rur(y) do uzupełnienia nie trafiło do projektu.',
-            'Project created: ${plan.segments.length} segments. $skipped '
-              'pipe(s) to complete were left out.'));
+    final coverage = plan.coverage;
+    _snack(coverage.partial
+        ? _tr('Zapisano ${coverage.fraction} odcinków. Pominięto ${coverage.missing}.',
+            'Saved ${coverage.fraction} runs. Omitted ${coverage.missing}.')
+        : _tr('Utworzono projekt: ${plan.segments.length} segm.',
+            'Project created: ${plan.segments.length} segments.'));
     return projectId;
   }
 
@@ -5409,6 +5636,33 @@ class _IsoState extends State<_IsoNotebookContent> {
     return (issue: sketchCutIssue(pipe, components, breakdown, tol: tol), breakdown: breakdown);
   }
 
+  int _readingVersion = -1;
+  Set<int> _backwards = const {};
+
+  // Direction captions follow the same walk as CUT, but A/B, dimensions,
+  // slope, flow arrows and the user's drawing always stay as recorded.
+  Set<int> get _reversedForReading {
+    if (_readingVersion != _version) {
+      _backwards = sketchReversedTeeIndices(
+          _pipes, _comps.toList(growable: false), _s * .45);
+      _readingVersion = _version;
+    }
+    return _backwards;
+  }
+
+  // Use exactly the sizes already resolved for CUT. A reducer's large
+  // side is not necessarily the first side visited in drawing order.
+  Map<_Seg, int> get _displayedDn {
+    final sizes = <_Seg,int>{};
+    for (final entry in _checkedCuts.entries) {
+      final size = entry.value.breakdown?.size;
+      if (size?.issue == null && size?.dn != null) {
+        sizes[entry.key] = size!.dn!;
+      }
+    }
+    return sizes.values.toSet().length > 1 ? sizes : const {};
+  }
+
   int _checkedCutVersion = -1;
   Map<_Seg, _CheckedPipe> _checkedCutRows = {};
 
@@ -5422,6 +5676,34 @@ class _IsoState extends State<_IsoNotebookContent> {
     _checkedCutRows = rows;
     _checkedCutVersion = _version;
     return _checkedCutRows;
+  }
+
+  // Show the actual endpoint deductions used by CUT. Never substitute the
+  // nominal reach for a face stop or duplicate a hand-entered deduction.
+  String? _cutEnds(_Seg pipe, SketchCutBreakdown b) {
+    if (b.manualDeductMm != 0 || b.midPhysicalMm != 0 ||
+        b.axial.claimedByHand.isNotEmpty || b.axial.oletHeaderEnds.isNotEmpty) {
+      return null;
+    }
+    String? describe(Offset point, double amount) {
+      final parts = _comps.where((c) => (c.pos - point).distance < _s * .45 &&
+          (_isAxialTool(c.t) || sketchIsPhysicalTool(c.t.name))).toList();
+      if (parts.isEmpty && amount == 0) return _tr('Koniec rury', 'Pipe end');
+      if (parts.length != 1) return null;
+      final name = compName(parts.single.t, _isPl);
+      return amount > 0 ? name : '$name ${_tr("(czoło)", "(face)")}';
+    }
+    if (b.deductAMm == 0 && b.deductBMm == 0 && b.gapTotalMm == 0) return null;
+    final a = describe(pipe.a, b.deductAMm), z = describe(pipe.b, b.deductBMm);
+    if (a == null || z == null) return null;
+    String minus(double mm, [int count = 1]) => mm <= 0 ? '' :
+        ' −${count == 1 ? "" : "$count×"}${isoLengthExpression(mm)}\u00a0mm';
+    final gap = b.gapTotalMm > 0
+        ? '\n${_tr("Szczelina", "Gap")}${minus(b.gapMm, b.welds)}' : '';
+    if (a == z && b.deductAMm > 0 && b.deductAMm == b.deductBMm) {
+      return '$a · ${_tr("oba końce", "both ends")}${minus(b.deductAMm, 2)}$gap';
+    }
+    return '$a${minus(b.deductAMm)} / $z${minus(b.deductBMm)}$gap';
   }
 
   /// "Koniec A — Kołnierz DN100 (dł. 76 mm)" for the stop picker.
@@ -5473,6 +5755,20 @@ class _IsoState extends State<_IsoNotebookContent> {
     }
   }
 
+  SketchCutCoverage get _coverage {
+    var ready = 0;
+    final pending = <String>[];
+    for (final (index, pipe) in _pipes.indexed) {
+      if (pipe.calc?.isReference == true) continue;
+      if (_checkedCuts[pipe]?.issue != null) {
+        pending.add(sketchPipeLabel(index + 1));
+      } else {
+        ready++;
+      }
+    }
+    return SketchCutCoverage(ready, pending);
+  }
+
   /// Build the same cut-list lines used by [_copySummary], but split into a
   /// list (one element per line) so [IsoPdfExport] can render them in a
   /// monospaced PDF block.
@@ -5487,7 +5783,10 @@ class _IsoState extends State<_IsoNotebookContent> {
     var references = 0;
     var n = 0;
     for (final s in pipes) {
-      final label = sketchPipeLabel(++n);
+      final number = sketchPipeLabel(++n);
+      final label = _reversedForReading.contains(n - 1)
+          ? '$number (${isPl ? "czytaj od końca B rury" : "read from pipe end B"})'
+          : number;
       final row = checked[s]!;
       final issue = row.issue;
       final c = s.calc;
@@ -5522,9 +5821,14 @@ class _IsoState extends State<_IsoNotebookContent> {
             SideStop.end => isPl ? 'przez korpus' : 'through body',
             SideStop.face || null => isPl ? 'czoło' : 'face',
           };
-      final refTag = b.explicitStops
-          ? '${stopTag(b.stopA)} – ${stopTag(b.stopB)}'
-          : (isPl ? c.ref.labelPl : c.ref.labelEn);
+      // A legacy centre-to-face reference is unordered. Print the actual
+      // ends used by CUT, including a free pipe end on a default CL–CL row.
+      String at(Offset p, SideStop? stop) {
+        final kind = sketchEndKindAt(p, _comps, _s * 0.45);
+        if (kind == SketchEndKind.free) return isPl ? 'koniec rury' : 'pipe end';
+        return stopTag(stop);
+      }
+      final refTag = 'A: ${at(s.a, b.stopA)} · B: ${at(s.b, b.stopB)}';
       final cutStr = '${cut.toStringAsFixed(1)} mm';
       final inferredDn = _inferredDnFor(s);
       final dnTag = inferredDn != null ? '  DN$inferredDn' : '';
@@ -5572,27 +5876,33 @@ class _IsoState extends State<_IsoNotebookContent> {
     }
     if (ready > 0) lines.add('  ${_tr("Rozkrój sztang z rzazem znajdziesz w projekcie CUT.", "Open the CUT project for a bar layout including saw kerf.")}');
 
-    if (!includeSupplement) return lines;
+    if (includeSupplement) lines.addAll(_supplementLines());
+    return lines;
+  }
 
-    // Bill of materials — ASME-style columnar table appended after the
+  List<String> _supplementLines() {
+    final lines = <String>[];
+    final isPl = _isPl;
+    // Bill of materials — complete material rows appended after the
     // cut totals so a single copy/share gives the fitter everything they
     // need (cuts on top, BOM at the bottom, drawing in the PDF).
     final rows = _bomRows();
     if (rows.isNotEmpty) {
       lines.add('');
       lines.add('  ${isPl ? "ZESTAWIENIE MATERIAŁOWE (BOM)" : "BILL OF MATERIALS"}');
-      lines.add('  ${'=' * 44}');
-      // Column widths tuned for a 44-char monospace block (matches the
-      // PDF / share-sheet layout). NO  | QTY    | DESCRIPTION | DN    | SPEC
-      final quantityWidth = rows.fold<int>(8, (w, r) => math.max(w, r.qty.length));
-      lines.add('  ${_pad("NO", 3)} ${_pad("QTY", quantityWidth)} '
-          '${_pad(isPl ? "OPIS" : "DESCRIPTION", 18)} '
-          '${_pad("DN", 6)} ${_pad("SPEC", 5)}');
-      lines.add('  ${'-' * 44}');
+      // Copy and mobile details must preserve the whole port pair, e.g.
+      // DN100×50. Fixed-width columns truncated this to DN100×.
       for (final r in rows) {
-        lines.add('  ${_pad("${r.item}", 3)} ${_pad(r.qty, quantityWidth)} '
-            '${_pad(r.description, 18)} ${_pad(r.dn, 6)} ${_pad(r.spec, 5)}');
+        final spec = r.spec.isEmpty || r.spec == '—' ? '' : ' · ${r.spec}';
+        final size = r.dn == '-' ? '' : ' · ${r.dn}';
+        lines.add('  ${r.item}. ${r.qty}  ${r.description}$size$spec');
       }
+    }
+
+    final marks = _drawingMarkLines();
+    if (marks.isNotEmpty) {
+      lines.add('');
+      lines.addAll(marks);
     }
 
     // Pipeline walk — narrative-style trace from open end through each
@@ -5616,27 +5926,6 @@ class _IsoState extends State<_IsoNotebookContent> {
     if (pipes.isEmpty) return const [];
     final tol = _s * 0.45;
 
-    // Count pipes touching every endpoint. An "open end" has count == 1.
-    int touchCount(Offset p) {
-      int c = 0;
-      for (final pipe in pipes) {
-        if ((pipe.a - p).distance < tol) c++;
-        if ((pipe.b - p).distance < tol) c++;
-      }
-      return c;
-    }
-
-    Offset? start;
-    _Seg? startPipe;
-    for (final pipe in pipes) {
-      if (touchCount(pipe.a) == 1) { start = pipe.a; startPipe = pipe; break; }
-      if (touchCount(pipe.b) == 1) { start = pipe.b; startPipe = pipe; break; }
-    }
-    // No open end → likely a closed loop. Fall back to first pipe's `a`
-    // so the user still sees a walk; numbering will reflect the loop order.
-    start ??= pipes.first.a;
-    startPipe ??= pipes.first;
-
     _Comp? compAt(Offset p) {
       for (final it in _items) {
         if (it is! _Comp) continue;
@@ -5651,45 +5940,39 @@ class _IsoState extends State<_IsoNotebookContent> {
       return null;
     }
 
-    final visited = <_Seg>{};
-    final sequenceNumbers = {for (var i = 0; i < pipes.length; i++) pipes[i]: i + 1};
+    final order = sketchReadingOrder(pipes, _comps.toList(growable: false), tol);
     final runs = <List<String>>[];
-    _Seg? nextPipe = startPipe;
-    var current = start;
-    while (nextPipe != null) {
-      final run = runs.length + 1;
-      final out = <String>['  ${isPl ? "Ciąg" : "Run"} $run · ${_walkPointLabel(current, isPl, "start", "początek")}'];
-      runs.add(out);
-      while (nextPipe != null) {
-        final active = nextPipe;
-        visited.add(active);
-        final other = (active.a - current).distance < tol ? active.b : active.a;
-        final row = _checkedCuts[active]!;
-        final dn = _inferredDnFor(active);
-        final issue = row.issue;
-        final status = active.calc?.isReference == true
-            ? '${isPl ? "Odniesienie" : "Reference"} ${active.calc!.iso}'
-            : issue != null
-                ? (isPl ? issue.pl : issue.en)
-                : 'CUT ${_fmtMm(row.breakdown!.cutMm)} mm';
-        final label = sketchPipeLabel(sequenceNumbers[active]!);
-        out.add('    $label${dn != null ? " · DN $dn" : ""} · $status');
-        final comp = compAt(other);
-        if (comp != null) {
-          final name = compName(comp.t, isPl);
-          final compDn = comp.dn != null ? ' DN ${comp.dn}' : '';
-          final extra = comp.isElbow && comp.cteMm != null
-              ? ' (CTE ${comp.cteMm!} mm)'
-              : (comp.physicalLengthMm == null ? '' : ' (L ${comp.physicalLengthMm!} mm)');
-          out.add('       →  $name$compDn$extra');
-        }
-        current = other;
-        nextPipe = pipes.where((p) => !visited.contains(p) &&
-            ((p.a - current).distance < tol || (p.b - current).distance < tol)).firstOrNull;
+    Offset? previous;
+    for (final step in order) {
+      final active = pipes[step.index];
+      final current = step.reversed ? active.b : active.a;
+      final other = step.reversed ? active.a : active.b;
+      if (previous == null || (current - previous).distance >= tol) {
+        final run = runs.length + 1;
+        runs.add(['  ${isPl ? "Ciąg" : "Run"} $run · ${_walkPointLabel(current, isPl, "start", "początek")}']);
       }
-      final remaining = pipes.where((p) => !visited.contains(p));
-      nextPipe = remaining.firstOrNull;
-      if (nextPipe != null) current = touchCount(nextPipe.b) == 1 ? nextPipe.b : nextPipe.a;
+      previous = other;
+      final out = runs.last;
+      final row = _checkedCuts[active]!;
+      final dn = _inferredDnFor(active);
+      final issue = row.issue;
+      final status = active.calc?.isReference == true
+          ? '${isPl ? "Odniesienie" : "Reference"} ${active.calc!.iso}'
+          : issue != null
+              ? (isPl ? issue.pl : issue.en)
+              : 'CUT ${_fmtMm(row.breakdown!.cutMm)} mm';
+      final label = sketchPipeLabel(step.index + 1);
+      out.add('    $label${dn != null ? " · DN $dn" : ""} · $status');
+      final comp = compAt(other);
+      if (comp != null) {
+        final name = compName(comp.t, isPl);
+        final outlet = comp.dnOut != null && comp.dnOut != comp.dn ? '×${comp.dnOut}' : '';
+        final compDn = comp.dn != null ? ' DN${comp.dn}$outlet' : '';
+        final extra = comp.isElbow && comp.cteMm != null
+            ? ' (CTE ${comp.cteMm!} mm)'
+            : (comp.physicalLengthMm == null ? '' : ' (L ${comp.physicalLengthMm!} mm)');
+        out.add('       - $name$compDn$extra');
+      }
     }
     return runs;
   }
@@ -5705,21 +5988,38 @@ class _IsoState extends State<_IsoNotebookContent> {
     return isPl ? plFallback : enFallback;
   }
 
-  /// Left-pad / clip a string to exactly [width] visible chars so the
-  /// monospace BOM table aligns in copy-paste output.
-  static String _pad(String s, int width) {
-    if (s.length >= width) return s.substring(0, width);
-    return s + ' ' * (width - s.length);
-  }
-
-  Map<String, int> _drawingMarkCounts(bool polish) {
-    final counts = <String, int>{};
+  /// A weld mark is a drawing annotation. It may have an inspection ID,
+  /// be duplicated or be absent altogether. Only count joints in the model.
+  List<String> _drawingMarkLines() {
+    final lines = <String>[];
+    final counts = <_Tool, int>{};
+    var weldMarks = 0;
     for (final item in _comps) {
-      if (item.t.isWeld || item.t == _Tool.spoolBreak || item.t == _Tool.text) {
-        counts.update(compName(item.t, polish), (n) => n + 1, ifAbsent: () => 1);
+      final tool = item.t;
+      if (tool.isWeld) weldMarks++;
+      if (tool.isWeld || tool == _Tool.spoolBreak || tool == _Tool.text) {
+        counts[tool] = (counts[tool] ?? 0) + 1;
       }
     }
-    return counts;
+    if (_pipes.isNotEmpty) {
+      final summary = _notebookScene().summary;
+      final estimate = summary.incompleteJoints
+          ? '${summary.weldCount} + ?' : '${summary.weldCount}';
+      lines.add(_tr('Szacowane spoiny w modelu 3D · $estimate',
+          'Estimated welds in 3D model · $estimate'));
+      if (summary.incompleteJoints) {
+        lines.add(_tr('Nie wszystkie połączenia można policzyć. Sprawdź szkic.',
+            'Some connections could not be counted. Check the sketch.'));
+      }
+    }
+    if (_pipes.isNotEmpty || weldMarks > 0) {
+      lines.add(_tr('Oznaczenia spoin na szkicu · $weldMarks',
+          'Weld marks on sketch · $weldMarks'));
+    }
+    for (final entry in counts.entries) {
+      lines.add('  ${compName(entry.key, _isPl)} · ${entry.value}');
+    }
+    return lines;
   }
 
   /// Group components by (kind, DN) and emit professional-style BOM rows:
@@ -5733,19 +6033,18 @@ class _IsoState extends State<_IsoNotebookContent> {
   /// common parts top the list).
   List<IsoMaterialRow> _bomRows() {
     final isPl = context.language == AppLanguage.pl;
-    final tol = _s * 0.45;
 
     // Pipe lengths bucketed by inferred DN (string key — DN-unknown bucket
     // labelled "-").
     final pipeLenByDn = <String, double>{};
-    final incompleteDn = <String>{};
+    var partial = false;
     for (final entry in _checkedCuts.entries) {
       final seg = entry.key;
       if (seg.calc?.isReference == true) continue;
       final dn = _inferredDnFor(seg);
       final key = dn != null ? 'DN$dn' : '-';
       if (entry.value.issue != null) {
-        incompleteDn.add(key);
+        partial = true;
         continue;
       }
       pipeLenByDn[key] = (pipeLenByDn[key] ?? 0) + entry.value.breakdown!.cutMm;
@@ -5765,17 +6064,11 @@ class _IsoState extends State<_IsoNotebookContent> {
       // For axial comps without their own DN, try to inherit from a pipe
       // touching this position so flange-to-elbow joints still print a
       // meaningful DN row.
-      String dn = it.dn != null ? 'DN${it.dn}' : '-';
-      if (dn == '-') {
-        for (final p in _pipes) {
-          if ((p.a - it.pos).distance < tol || (p.b - it.pos).distance < tol) {
-            final inf = _inferredDnFor(p);
-            if (inf != null) {
-              dn = 'DN$inf';
-              break;
-            }
-          }
-        }
+      final inferred = _dnForComp(it);
+      String dn = inferred == null ? '-' : 'DN$inferred';
+      if (it.dnOut != null && it.dnOut != it.dn &&
+          (it.t == _Tool.reducer || it.t == _Tool.tee)) {
+        dn = '$dn×${it.dnOut}';
       }
       final key = (compName(it.t, isPl), dn);
       fitCounts[key] = (fitCounts[key] ?? 0) + 1;
@@ -5798,7 +6091,7 @@ class _IsoState extends State<_IsoNotebookContent> {
       rows.add((
         item: n,
         qty: '${_fmtMm(lenMm)} mm',
-        description: incompleteDn.contains(dn)
+        description: partial
             ? _tr('Rura (potwierdzone cięcia)', 'Pipe (confirmed cuts)')
             : _tr('Rura (suma cięć)', 'Pipe (cut total)'),
         dn: dn,
@@ -5892,6 +6185,8 @@ class _IsoState extends State<_IsoNotebookContent> {
     final painter = _Painter(
       items: _items, version: _version, dragA: null, dragB: null, tool: _tool, s: _s,
       cs: const ColorScheme.light(primary: Color(0xFF184A70), secondary: Color(0xFF39566D)),
+      reversedForReading: _reversedForReading,
+      displayedDn: _displayedDn,
       mapping: _currentMapping, projectName: _projectName, cutBySeg: cuts, doubtful: doubtful, hasUnconfirmedCuts: hasUnconfirmedCuts,
       english: !_isPl,
       paperMode: true, printMode: true, showStatusBox: false, showColorLegend: false,
@@ -5926,9 +6221,10 @@ class _IsoState extends State<_IsoNotebookContent> {
       if (!mounted || !owner.isCurrent) return;
       final english = context.language == AppLanguage.en;
       final title = _projectName;
+      final coverage = _coverage;
       final lines = _cutListLines(includeSupplement: false);
       final bom = _bomRows();
-      final marks = _drawingMarkCounts(!english);
+      final marks = _drawingMarkLines();
       final routeRuns = _pipelineRuns();
       final box = context.findRenderObject();
       final origin = box is RenderBox && box.hasSize
@@ -5938,6 +6234,7 @@ class _IsoState extends State<_IsoNotebookContent> {
       if (!mounted || !owner.isCurrent) return;
       final result = await IsoPdfExport.export(
         drawingPng: png, projectName: title, cutListLines: lines, bom: bom,
+        incompleteNotice: coverage.partial ? coverage.warning(english: english) : null,
         routeRuns: routeRuns, marks: marks, english: english, sharePositionOrigin: origin,
         canDeliver: () => mounted && owner.isCurrent,
       );
@@ -6009,31 +6306,11 @@ class _IsoState extends State<_IsoNotebookContent> {
 
       final pipes = _pipes;
       if (pipes.isNotEmpty) {
-        buf.writeln(_tr('CUT LIST', 'CUT LIST'));
-        buf.writeln(_cutListLines(includeSupplement: false).join('\n'));
-        buf.writeln('');
-      }
-
-      final counts = <_Tool, int>{};
-      for (final it in _items) {
-        if (it is _Comp &&
-            it.t != _Tool.northArrow &&
-            it.t != _Tool.flowArrow) {
-          counts[it.t] = (counts[it.t] ?? 0) + 1;
-        }
-      }
-      if (counts.isNotEmpty) {
-        buf.writeln(
-            _tr('ZESTAWIENIE MATERIAŁOWE (BOM)', 'MATERIAL LIST (BOM)'));
-        for (final e in counts.entries) {
-          buf.writeln('  ${compName(e.key, isPl)}: ${e.value}');
-        }
-        buf.writeln('');
-      }
-
-      final welds = _items.whereType<_Comp>().where((c) => c.t.isWeld).toList();
-      if (welds.isNotEmpty) {
-        buf.writeln('${_tr('Spoiny razem', 'Total welds')}: ${welds.length}');
+        final coverage = _coverage;
+        buf.writeln(coverage.partial ? coverage.warning(english: !isPl) : 'CUT LIST');
+        buf.writeln(_cutListLines().join('\n'));
+      } else {
+        buf.writeln(_supplementLines().join('\n'));
       }
 
       final notes = _items.whereType<_Note>().toList();
@@ -6204,13 +6481,14 @@ class _IsoState extends State<_IsoNotebookContent> {
   int? _dnForComp(_Comp c) {
     if (c.dn != null) return c.dn;
     final tol = _s * 0.45;
+    final sizes = <int>{};
     for (final p in _pipes) {
       if ((p.a - c.pos).distance < tol || (p.b - c.pos).distance < tol) {
         final inf = _inferredDnFor(p);
-        if (inf != null) return inf;
+        if (inf != null) sizes.add(inf);
       }
     }
-    return null;
+    return sizes.singleOrNull;
   }
 
   /// Pre-fill for the batch-dimension row of [c].
@@ -6231,7 +6509,7 @@ class _IsoState extends State<_IsoNotebookContent> {
       if (own != null && own > 0) return own.toString();
       if (dn == null) return '';
       // The per-tool cache has no radius key. Only reuse long-radius dimensions.
-      final cached = c.shortRadius ? null : _recallCompDim(c.t, dn);
+      final cached = c.shortRadius ? null : _recallCompDim(c.dimensionTool, dn);
       if (cached != null) return cached.toString();
       if (c.t == _Tool.tee) return TakeoutCatalog.tee[dn]?.toString() ?? '';
       return '';
@@ -6261,15 +6539,14 @@ class _IsoState extends State<_IsoNotebookContent> {
 
     // Component CTE / physical-length inputs surface here so the fitter can
     // enter everything in one pass and hit "Oblicz cut list" — no need to
-    // tap each elbow individually. We only ask about comps that lack the
-    // data CUT-list math actually consumes (elbows without cteMm, physical
-    // components without physicalLengthMm). Comps already specced stay
-    // untouched.
+    // tap each elbow individually. Keep previously entered elbows editable,
+    // but never merge them with blanks or silently overwrite their values.
+    final savedElbows = <_Comp>[];
     final compsNeedingData = <_Comp>[];
     for (final it in _items) {
       if (it is! _Comp) continue;
-      if (it.isElbow && (it.cteMm == null || it.cteMm! <= 0)) {
-        compsNeedingData.add(it);
+      if (it.isElbow) {
+        (it.hasElbowDimension ? savedElbows : compsNeedingData).add(it);
         continue;
       }
       // Tees / olets were never collected here, so there was no screen in
@@ -6293,25 +6570,91 @@ class _IsoState extends State<_IsoNotebookContent> {
         debugPrint('compsNeedingData isPhysical threw for ${it.t.name}: $e');
       }
     }
-    final compControllers = <_Comp, TextEditingController>{
-      for (final c in compsNeedingData)
-        c: TextEditingController(text: _prefillFor(c)),
+    final components = [...compsNeedingData, ...savedElbows];
+    final grouped = <(_Tool, int?, bool, int, int?), TextEditingController>{};
+    final matching = <(_Tool, int, bool, int), List<_Comp>>{};
+    final compControllers = <_Comp, TextEditingController>{};
+    final changesSize = _comps.any((c) => c.t == _Tool.reducer ||
+        (c.dnOut != null && c.dnOut != c.dn));
+    final knownSizes = <int>{
+      for (final pipe in pipes)
+        if (_inferredDnFor(pipe) case final dn?) dn,
+      for (final c in _comps)
+        if (c.dn case final dn?) dn,
     };
+    for (final c in components) {
+      final dn = _dnForComp(c);
+      TextEditingController create() => TextEditingController(text: _prefillFor(c));
+      if (!c.isElbow || changesSize || (dn == null && knownSizes.length > 1) ||
+          (c.endA ?? EndConnection.buttWeld) != EndConnection.buttWeld ||
+          (c.endB ?? EndConnection.buttWeld) != EndConnection.buttWeld) {
+        compControllers[c] = create();
+        continue;
+      }
+      final tool = c.dimensionTool;
+      final degrees = c.spatialBend?.degrees ?? (tool == _Tool.elbow90 ? 90.0 : 45.0);
+      final key = (tool, dn, c.shortRadius, (degrees * 100).round(),
+          c.hasElbowDimension ? c.cteMm : null);
+      compControllers[c] = grouped.putIfAbsent(key, create);
+      if (dn != null && dn > 0) {
+        (matching[(tool, dn, c.shortRadius, key.$4)] ??= []).add(c);
+      }
+    }
+
+    // Only offer the fitter one unambiguous measured value. Never silently
+    // change a saved elbow or merge a manually separated group.
+    final joinable = <TextEditingController, List<_Comp>>{};
+    for (final group in matching.values) {
+      final missing = group.where((c) => !c.hasElbowDimension);
+      final recorded = group.where((c) => c.hasElbowDimension);
+      if (missing.isEmpty || recorded.isEmpty ||
+          recorded.map((c) => c.cteMm).toSet().length != 1 ||
+          group.any((c) => c.elbowSubtype == null || c.elbowSubtype!.tool != c.t)) {
+        continue;
+      }
+      joinable[compControllers[missing.first]!] = group;
+    }
+    final originalControllers = compControllers.values.toSet();
+    Future<dynamic>? sheetClosed;
 
     try {
       final saved = await showOwnerBoundBottomSheet<bool>(
         context: context,
         isScrollControlled: true,
         builder: (sheetCtx) {
+          sheetClosed ??= ModalRoute.of(sheetCtx)?.completed;
           return Padding(
             padding: EdgeInsets.only(
               bottom: MediaQuery.of(sheetCtx).viewInsets.bottom,
             ),
             child: _DimensionsSheet(
+              scanDao: IsoScanDao(captureOwner: () => _drawingOwner),
+              endsFor: (seg) {
+                final comps = _comps.toList(growable: false);
+                final tolerance = _s * .45;
+                final old = seg.calc;
+                if (old?.needsCheck == true || old?.isReference == true ||
+                    old?.hasDeducts == true || sketchRefUnconfirmed(seg, comps, tolerance)) {
+                  return null;
+                }
+                final a = sketchEndKindAt(seg.a, comps, tolerance);
+                final b = sketchEndKindAt(seg.b, comps, tolerance);
+                var stops = sketchDefaultStops(seg, comps, tolerance);
+                if (old != null && old.hasStops) {
+                  stops = (a: old.stopA!, b: old.stopB!);
+                } else if (old != null && old.ref != DimRef.centreToCentre) {
+                  final resolved = sketchCutBreakdown(seg, comps,
+                      tol: tolerance, gapMm: _gapMm, pipes: pipes);
+                  if (resolved?.stopA == null || resolved?.stopB == null) return null;
+                  stops = (a: resolved!.stopA!, b: resolved.stopB!);
+                }
+                return (a: (kind: a, stop: stops.a), b: (kind: b, stop: stops.b));
+              },
               segments: pipes,
               controllers: controllers,
-              components: compsNeedingData,
+              components: components,
               componentControllers: compControllers,
+              joinable: joinable,
               tr: (pl, en) => sheetCtx.tr(pl: pl, en: en),
               compName: (t) => compName(t, sheetCtx.language == AppLanguage.pl),
               dnOf: _dnForComp,
@@ -6369,10 +6712,11 @@ class _IsoState extends State<_IsoNotebookContent> {
             final idx = _items.indexOf(entry.key);
             if (idx < 0) continue;
             final c = entry.key;
+            if (c.hasElbowDimension && c.cteMm == v) continue;
             final dn = _dnForComp(c);
             // Cache the value so any other same-(type, DN) components
             // placed later in this session pre-fill with it.
-            if (dn != null && !c.shortRadius) _rememberCompDim(c.t, dn, v);
+            if (dn != null && !c.shortRadius) _rememberCompDim(c.dimensionTool, dn, v);
             if (c.isElbow) {
               _items[idx] = c.withElbowSpec(
                 dn: dn,
@@ -6399,10 +6743,13 @@ class _IsoState extends State<_IsoNotebookContent> {
         if (mounted) await _showCutListResult();
       }
     } finally {
+      // The pop result arrives before the dismiss animation finishes.
+      // Focus and keyboard changes can still rebuild the form until then.
+      await sheetClosed;
       for (final c in controllers.values) {
         c.dispose();
       }
-      for (final c in compControllers.values) {
+      for (final c in {...originalControllers, ...compControllers.values}) {
         c.dispose();
       }
     }
@@ -6450,25 +6797,60 @@ class _IsoState extends State<_IsoNotebookContent> {
       final references = <String>[];
       final review = <(_Seg, String, String)>[];
       final missingByReason = <String, List<String>>{};
+      final reducerPoints = <Offset, String>{};
+      final pipes = rows.keys.toList(growable: false);
+      Offset? selectedJoint;
+      var hasOtherIssues = false;
       var index = 0;
       for (final entry in rows.entries) {
         final pipe = entry.key;
         final label = sketchPipeLabel(++index);
         final issue = entry.value.issue;
+        if (pipe.calc?.needsCheck == true ||
+            entry.value.breakdown?.size.issue == SketchSizeIssue.unconnectedSizes) {
+          for (final end in [pipe.a, pipe.b]) {
+            final joint = sketchBareTransition(end, _comps, _s * .45, pipes);
+            if (joint == null || !identical(joint.largePipe, pipe)) continue;
+            final next = sketchPipeLabel(pipes.indexWhere((p) => identical(p, joint.smallPipe)) + 1);
+            reducerPoints[end] = '$label / $next';
+          }
+        }
         if (pipe.calc?.isReference == true) {
           references.add('$label · ${pipe.calc!.iso}');
         } else if (pipe.calc?.needsCheck == true && issue != null) {
           review.add((pipe, label, _tr(issue.pl, issue.en)));
         } else if (issue != null) {
+          if (entry.value.breakdown?.size.issue != SketchSizeIssue.unconnectedSizes) {
+            hasOtherIssues = true;
+          }
           (missingByReason[_tr(issue.pl, issue.en)] ??= []).add(label);
         } else {
           ready.add((pipe, label, entry.value.breakdown!.cutMm));
         }
       }
+      // A typed expression may already include a unit. Show the same ISO
+      // value the engine used, keeping the original in the editor.
+      String isoText(_Seg pipe) {
+        final raw = pipe.calc!.iso.trim();
+        try {
+          final mm = rows[pipe]?.breakdown?.isoMm ?? parseIsoExpression(raw);
+          return mm > 0 && mm.isFinite ? '${isoLengthExpression(mm)} mm' : raw;
+        } on FormatException {
+          return raw;
+        }
+      }
+
       _Seg? selectedPipe;
       var restoreScroll = lastOffset > 0;
       String? details;
-      String detailText() => details ??= _cutListLines().join('\n');
+      String detailText() {
+        if (details != null) return details!;
+        final coverage = _coverage;
+        return details = [
+          if (coverage.partial) coverage.warning(english: !_isPl),
+          ..._cutListLines(),
+        ].join('\n');
+      }
       final pending = [
         for (final entry in missingByReason.entries) '${entry.value.join(', ')} · ${entry.key}',
       ];
@@ -6482,7 +6864,8 @@ class _IsoState extends State<_IsoNotebookContent> {
           final compact = project != null && (MediaQuery.sizeOf(ctx).height < 740 ||
               MediaQuery.textScalerOf(ctx).scale(16) > 20);
           return DraggableScrollableSheet(
-            initialChildSize: compact ? .94 : .7,
+            initialChildSize: compact || MediaQuery.sizeOf(ctx).height < 680
+                ? .94 : ready.length >= 5 ? .87 : .7,
             maxChildSize: 0.95,
             minChildSize: 0.4,
             expand: false,
@@ -6515,9 +6898,18 @@ class _IsoState extends State<_IsoNotebookContent> {
                           Icon(Icons.content_cut, color: cs.primary),
                           const SizedBox(width: 10),
                           Expanded(
-                            child: Text(
-                              _tr('Lista cięć', 'Cut list'),
-                              style: Theme.of(ctx2).textTheme.titleMedium,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(_tr('Lista cięć', 'Cut list'),
+                                    style: Theme.of(ctx2).textTheme.titleMedium),
+                                if (ready.isNotEmpty)
+                                  Text('CUT ${ready.length}/${rows.length} · ${_cutTotalText(ready.fold<double>(0, (sum, r) => sum + r.$3))}',
+                                      key: const Key('iso-ready-total'),
+                                      style: Theme.of(ctx2).textTheme.labelMedium?.copyWith(
+                                          color: cs.primary, fontWeight: FontWeight.w700)),
+                              ],
                             ),
                           ),
                           if (rows.length > 1)
@@ -6575,8 +6967,21 @@ class _IsoState extends State<_IsoNotebookContent> {
                               contentPadding: EdgeInsets.zero,
                               title: Text('$label · ${compact ? "CUT" : _tr("Do cięcia", "Cut length")} '
                                   '${_fmtMm(cut)} mm', style: Theme.of(ctx2).textTheme.titleMedium),
-                              subtitle: Text('${compact ? "ISO" : _tr("Wymiar ISO", "ISO measurement")} '
-                                  '${pipe.calc!.iso} mm${_pipeProgressText(ctx2, progress[pipe])}'),
+                              subtitle: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text('${pipe.photoNumber == null ? "" : _tr("Skan #${pipe.photoNumber} · ", "Scan #${pipe.photoNumber} · ")}'
+                                      '${compact || pipe.photoNumber != null ? "ISO" : _tr("Wymiar ISO", "ISO measurement")} '
+                                      '${isoText(pipe)}'
+                                      '${rows[pipe]?.breakdown?.size.dn == null ? "" : " · DN${rows[pipe]!.breakdown!.size.dn}"}'
+                                      '${_pipeProgressText(ctx2, progress[pipe])}'),
+                                  if (_cutEnds(pipe, rows[pipe]!.breakdown!) case final ends?)
+                                    Text(ends, key: ValueKey('iso-cut-ends-$label'),
+                                        style: Theme.of(ctx2).textTheme.bodySmall?.copyWith(
+                                            color: cs.onSurfaceVariant)),
+                                ],
+                              ),
                               trailing: IconButton(
                                 tooltip: _tr('Pokaż $label na szkicu', 'Show $label on the sketch'),
                                 icon: const Icon(Icons.my_location_outlined),
@@ -6598,7 +7003,7 @@ class _IsoState extends State<_IsoNotebookContent> {
                               ListTile(
                                 key: ValueKey('iso-check-$label'),
                                 contentPadding: EdgeInsets.zero,
-                                title: Text('$label · ISO ${pipe.calc!.iso} mm'),
+                                title: Text('$label · ISO ${isoText(pipe)}'),
                                 subtitle: Text(reason, style: TextStyle(color: cs.error)),
                                 trailing: IconButton(
                                   tooltip: _tr('Pokaż $label na szkicu', 'Show $label on the sketch'),
@@ -6619,15 +7024,30 @@ class _IsoState extends State<_IsoNotebookContent> {
                             Text(pendingTitle,
                                 style: Theme.of(ctx2).textTheme.titleSmall),
                             for (final row in pending) Text(row),
+                            if (reducerPoints.isEmpty || hasOtherIssues)
+                              Align(
+                                alignment: AlignmentDirectional.centerStart,
+                                child: TextButton.icon(
+                                  onPressed: () => Navigator.pop(ctx2, _CutListAction.dimensions),
+                                  icon: const Icon(Icons.edit_outlined),
+                                  label: Text(_tr('Uzupełnij wymiary', 'Enter missing dimensions')),
+                                ),
+                              ),
+                          ],
+                          for (final joint in reducerPoints.entries)
                             Align(
                               alignment: AlignmentDirectional.centerStart,
                               child: TextButton.icon(
-                                onPressed: () => Navigator.pop(ctx2, _CutListAction.dimensions),
-                                icon: const Icon(Icons.edit_outlined),
-                                label: Text(_tr('Uzupełnij wymiary', 'Enter missing dimensions')),
+                                onPressed: () {
+                                  selectedJoint = joint.key;
+                                  lastOffset = scroll.offset;
+                                  Navigator.pop(ctx2, _CutListAction.reducer);
+                                },
+                                icon: const Icon(Icons.add),
+                                label: Text(_tr('Dodaj redukcję · ${joint.value}',
+                                    'Add reducer · ${joint.value}')),
                               ),
                             ),
-                          ],
                           if (references.isNotEmpty) ...[
                             Text(_tr('Wymiary odniesienia', 'Reference dimensions'),
                                 style: Theme.of(ctx2).textTheme.titleSmall),
@@ -6660,8 +7080,8 @@ class _IsoState extends State<_IsoNotebookContent> {
                             children: [Builder(builder: (_) => SelectableText(
                               detailText(),
                               style: const TextStyle(
-                                fontFamily: 'monospace',
-                                fontSize: 12,
+                                fontFamily: kWorkshopFontFamily,
+                                fontSize: 13,
                                 height: 1.4,
                               ),
                             ))],
@@ -6710,6 +7130,10 @@ class _IsoState extends State<_IsoNotebookContent> {
             _locatePipe(match, progress[match]);
             return;
           }
+        case _CutListAction.reducer:
+          final point = selectedJoint;
+          if (point == null || version != _version) return;
+          if (await _addReducerAt(point)) return;
         case _CutListAction.dimensions:
           await _enterAllDimensions();
           return;
@@ -7163,54 +7587,46 @@ class _IsoState extends State<_IsoNotebookContent> {
     }
   }
 
+  PipeScene _notebookScene() => _sceneForSketch(
+      _items, _gapMm, _checkedCuts, _reversedForReading,
+      english: context.language == AppLanguage.en,
+      title: _projectName.isEmpty ? _tr('Zeszyt ISO', 'ISO notebook') : _projectName);
+
   void _open3dPreview() {
-    int? northDir;
-    for (final it in _items) {
-      if (it is _Comp && it.t == _Tool.northArrow) {
-        northDir = it.dir;
-        break;
-      }
-    }
-    final pipes = <NotebookPipeInput>[];
-    var n = 0;
-    for (final seg in _pipes) {
-      n++;
-      final cut = _resolvedCut(seg);
-      pipes.add(NotebookPipeInput(
-        id: 'p$n',
-        ax: seg.a.dx,
-        ay: seg.a.dy,
-        bx: seg.b.dx,
-        by: seg.b.dy,
-        iso: seg.calc?.iso,
-        cutMm: cut.isFinite ? cut : null,
-        spatialDirection: seg.spatialDirection,
-        dn: sketchInferredDn(seg, _comps, _s * 0.45, pipes: _pipes),
-        label: sketchPipeLabel(n),
-      ));
-    }
-    final fittings = <NotebookFittingInput>[
-      for (final c in _comps)
-        NotebookFittingInput(
-          id: '${c.t.name}@${c.pos.dx.toStringAsFixed(1)},${c.pos.dy.toStringAsFixed(1)}',
-          x: c.pos.dx,
-          y: c.pos.dy,
-          toolName: c.t.name,
-          dn: c.dn,
-          label: c.label,
-          spatialBend: c.spatialBend,
-          spatialTee: c.spatialTee,
-        ),
-    ];
-    final scene = buildNotebookPipeScene(
-      pipes: pipes,
-      fittings: fittings,
-      northDir: northDir,
-      jointTolerance: _s * 0.45,
-      title: _projectName.isEmpty ? _tr('Zeszyt ISO', 'ISO notebook') : _projectName,
-    );
-    Navigator.of(context).push(MaterialPageRoute<void>(
-      builder: (_) => Iso3dPreviewScreen(scene: scene),
+    var scene = _notebookScene();
+    var version = _version;
+    var editing = false;
+    Navigator.of(context).push(ownerBoundPageRoute<void>(
+      builder: (_) => StatefulBuilder(builder: (ctx, refresh) {
+        VoidCallback? enterMissing(String id) {
+          if (!scene.dimensionWarnings.containsValue(id) ||
+              scene.runs.any((run) => run.id == id)) {
+            return null;
+          }
+          final number = int.tryParse(id.substring(1));
+          if (number == null || number < 1 || number > _pipes.length) return null;
+          return () async {
+            if (editing || !mounted || !ctx.mounted || _sessionFrozen ||
+                version != _version || ModalRoute.of(ctx)?.isCurrent != true) {
+              return;
+            }
+            editing = true;
+            try {
+              await _editPipeDimension(_pipes[number - 1],
+                  pipeLabel: sketchPipeLabel(number));
+              if (!mounted || !ctx.mounted || _sessionFrozen ||
+                  ModalRoute.of(ctx)?.isCurrent != true || version == _version) {
+                return;
+              }
+              version = _version;
+              refresh(() => scene = _notebookScene());
+            } finally {
+              editing = false;
+            }
+          };
+        }
+        return Iso3dPreviewScreen(scene: scene, actionForRun: enterMissing);
+      }),
     ));
   }
 
@@ -7537,44 +7953,30 @@ class _IsoState extends State<_IsoNotebookContent> {
     final pipeCount = pipes.length;
     final located = _locatedPipe;
     final locatedIndex = located == null ? -1 : pipes.indexOf(located);
+    final locator = located != null && locatedIndex >= 0
+        ? _LocatedPipeActions(
+            key: const ValueKey('iso-located-dock'),
+            label: sketchPipeLabel(locatedIndex + 1),
+            progress: _locatedProgress,
+            onEdit: () => _editPipeDimension(located),
+            onFit: () {
+              setState(() => _locatedPipe = null);
+              _fitDrawing();
+            },
+          )
+        : null;
     final (cutBySeg, doubtful, hasUnconfirmedCuts) = _drawingDimensions();
     int dimensioned = 0;
     double totalMm = 0;
     for (final s in pipes) {
       final v = cutBySeg[s];
-      if (v == null || s.calc?.needsCheck == true) continue;
+      if (v == null || s.calc?.needsCheck == true || doubtful.contains(s)) continue;
       dimensioned++;
       if (v.isFinite && v >= 0) totalMm += v;
     }
     final hasComp = _items.any((it) => it is _Comp || it is _Note);
     final mapping = _currentMapping;
-    return PopScope(
-      canPop: !_dirty,
-      onPopInvokedWithResult: (didPop, result) {
-        if (didPop) return;
-        unawaited(_handleLeave());
-      },
-      child: Scaffold(
-      appBar: _notebookBar(pipeCount: pipeCount, hasComp: hasComp),
-      body: Column(
-        children: [
-          if (_exportingPdf)
-            LinearProgressIndicator(semanticsLabel: _tr('Zapisywanie PDF', 'Saving PDF')),
-          // P2-04: in fullscreen mode the full toolbar collapses to a 40 dp
-          // strip with a tap-to-expand affordance. The slim strip still shows
-          // the active tool so the welder doesn't lose context.
-          if (_fullscreen)
-            _FullscreenStrip(
-              tool: _tool,
-              cs: cs,
-              onExpand: () => _setFullscreen(false),
-            )
-          else
-            _Toolbar(
-                tool: _tool,
-                onTool: (t) => setState(() => _tool = t),
-                cs: cs),
-          Expanded(
+    final canvas = Expanded(
             child: ClipRect(child: LayoutBuilder(builder: (context, constraints) {
               _fitOnLayout(constraints.biggest);
               final compass = _showAxisCompass && locatedIndex < 0
@@ -7616,10 +8018,11 @@ class _IsoState extends State<_IsoNotebookContent> {
                               onLongPress: () => _semanticCanvasLongPress(),
                               child: CustomPaint(
                                 foregroundPainter: located != null && locatedIndex >= 0
-                                    ? _LocatedPipeHighlight(located, _viewOffset, _viewScale, sketchPipeLabel(locatedIndex + 1))
+                                    ? _LocatedPipeHighlight(located, _viewOffset, _viewScale)
                                     : null,
                                 painter: _Painter(
                                   items: _items,
+                                  focusedPipe: locatedIndex >= 0 ? _framedPipe : null,
                                   version: _version,
                                   dragA: _dragA,
                                   dragB: _dragB,
@@ -7628,7 +8031,9 @@ class _IsoState extends State<_IsoNotebookContent> {
                                   cs: cs,
                                   mapping: mapping,
                                   projectName: _projectName,
+                                  reversedForReading: _reversedForReading,
                                   cutBySeg: cutBySeg,
+                                  displayedDn: _displayedDn,
                                   doubtful: doubtful,
                                   hasUnconfirmedCuts: hasUnconfirmedCuts,
                                   english: !_isPl,
@@ -7697,20 +8102,6 @@ class _IsoState extends State<_IsoNotebookContent> {
                       ),
                     ),
                   ),
-                if (located != null && locatedIndex >= 0)
-                  Positioned(left: 8, right: 8, bottom: 8,
-                    child: Align(alignment: AlignmentDirectional.bottomStart,
-                      child: _LocatedPipeActions(
-                        label: sketchPipeLabel(locatedIndex + 1),
-                        progress: _locatedProgress,
-                        onEdit: () => _editPipeDimension(located),
-                        onFit: () {
-                          setState(() => _locatedPipe = null);
-                          _fitDrawing();
-                        },
-                      ),
-                    ),
-                  ),
                 if (_items.isEmpty && _hintLoaded && !_hintHidden && !_fullscreen)
                   Positioned(
                     bottom: 12, left: 16, right: 16,
@@ -7734,12 +8125,10 @@ class _IsoState extends State<_IsoNotebookContent> {
               ],
             );
             })),
-          ),
-          // P2-04: summary bar hides in fullscreen mode to give the canvas
-          // the full lower edge. Live values stay reachable via the slim
-          // top strip's tap-to-expand.
-          if (!_fullscreen)
-            _SummaryBar(
+          );
+    Widget summary({bool side = false}) => _SummaryBar(
+              side: side,
+              locator: side ? null : locator,
               tool: _tool,
               pipeCount: pipeCount,
               onAddPipe: _addGuidedPipe,
@@ -7752,11 +8141,121 @@ class _IsoState extends State<_IsoNotebookContent> {
                       ? _tr('tylko odniesienia', 'references only')
                       : _cutTotalText(totalMm),
               cs: cs,
-            ),
+            );
+
+    // Short, wide phones otherwise leave as little as 65 dp for the sketch.
+    // Keep tool selection and CUT beside it without changing fullscreen prefs.
+    return PopScope(
+      canPop: !_dirty,
+      onPopInvokedWithResult: (didPop, result) {
+        if (didPop) return;
+        unawaited(_handleLeave());
+      },
+      child: Scaffold(
+      appBar: _notebookBar(pipeCount: pipeCount, hasComp: hasComp),
+      body: LayoutBuilder(builder: (context, space) {
+        final side = !_fullscreen && space.maxWidth >= 470 &&
+            space.maxWidth > space.maxHeight && space.maxHeight < 420;
+        if (side) {
+          return SafeArea(top: false, child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SizedBox(
+                width: (space.maxWidth * .32).clamp(170.0, 204.0),
+                child: ColoredBox(
+                  color: cs.surfaceContainerHigh,
+                  child: SingleChildScrollView(
+                    key: const ValueKey('iso-side-controls'),
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                      if (_exportingPdf)
+                        LinearProgressIndicator(semanticsLabel: _tr('Zapisywanie PDF', 'Saving PDF')),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        child: FilledButton.tonalIcon(
+                          key: const ValueKey('iso-select-tool'),
+                          icon: const Icon(Icons.expand_more),
+                          style: FilledButton.styleFrom(
+                            minimumSize: const Size(48, 48),
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                          ),
+                          onPressed: _pickLandscapeTool,
+                          label: Text(_FullscreenStrip._toolLabel(context, _tool),
+                              textAlign: TextAlign.center),
+                        ),
+                      ),
+                      if (locator != null) locator,
+                      summary(side: true),
+                    ]),
+                  ),
+                ),
+              ),
+              canvas,
+            ],
+          ));
+        }
+        return Column(
+        children: [
+          if (_exportingPdf)
+            LinearProgressIndicator(semanticsLabel: _tr('Zapisywanie PDF', 'Saving PDF')),
+          // P2-04: in fullscreen mode the full toolbar collapses to a 40 dp
+          // strip with a tap-to-expand affordance. The slim strip still shows
+          // the active tool so the welder doesn't lose context.
+          if (_fullscreen)
+            _FullscreenStrip(
+              tool: _tool,
+              cs: cs,
+              onExpand: () => _setFullscreen(false),
+            )
+          else
+            _Toolbar(
+                tool: _tool,
+                onTool: (t) => setState(() => _tool = t),
+                cs: cs),
+          canvas,
+          if (_fullscreen && locator != null)
+            SafeArea(top: false, child: locator),
+          if (!_fullscreen) summary(),
         ],
-      ),
+      );
+      }),
     ),
     );
+  }
+
+  Future<void> _pickLandscapeTool() async {
+    final picked = await showOwnerBoundBottomSheet<_Tool>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(ctx).height * .92),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Padding(
+              padding: const EdgeInsetsDirectional.only(start: 18, end: 6),
+              child: Row(children: [
+                Expanded(child: Text(_tr('Narzędzia ISO', 'ISO tools'),
+                    style: Theme.of(ctx).textTheme.titleMedium)),
+                IconButton(
+                  key: const ValueKey('iso-close-tools'),
+                  tooltip: _tr('Zamknij', 'Close'),
+                  onPressed: () => Navigator.pop(ctx),
+                  icon: const Icon(Icons.close),
+                ),
+              ]),
+            ),
+            Flexible(child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
+              child: _Toolbar(tool: _tool, cs: Theme.of(ctx).colorScheme,
+                  expanded: true, onTool: (value) => Navigator.pop(ctx, value)),
+            )),
+          ]),
+        ),
+      ),
+    );
+    if (mounted && !_sessionFrozen && picked != null) {
+      setState(() => _tool = picked);
+    }
   }
 
   // ── P1-46 — Semantic gesture proxies ────────────────────────────────────────
@@ -7925,7 +8424,8 @@ class _Toolbar extends StatelessWidget {
   final _Tool tool;
   final ValueChanged<_Tool> onTool;
   final ColorScheme cs;
-  const _Toolbar({required this.tool, required this.onTool, required this.cs});
+  final bool expanded;
+  const _Toolbar({required this.tool, required this.onTool, required this.cs, this.expanded = false});
 
   @override
   Widget build(BuildContext context) {
@@ -7978,7 +8478,7 @@ class _Toolbar extends StatelessWidget {
             // 48 dp touch target — the chips were ~27 dp tall, too small for
             // a gloved finger.
             constraints: const BoxConstraints(minHeight: 48, minWidth: 48),
-            alignment: Alignment.center,
+            alignment: expanded ? null : Alignment.center,
             decoration: BoxDecoration(
               color: sel ? cs.primaryContainer : Colors.transparent,
               // const-hoisted: chip radius is fixed, avoid 24x BorderRadius
@@ -8021,6 +8521,19 @@ class _Toolbar extends StatelessWidget {
                     fontWeight: FontWeight.w700)),
           ),
         );
+
+    if (expanded) {
+      return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        groupLabel(context.tr(pl: 'LINIE', en: 'LINES')),
+        Wrap(children: lineItems.map(chip).toList()),
+        const SizedBox(height: 8),
+        groupLabel(context.tr(pl: 'KSZTAŁTKI', en: 'FITTINGS')),
+        Wrap(children: fittingItems.map(chip).toList()),
+        const SizedBox(height: 8),
+        groupLabel(context.tr(pl: 'OPISY', en: 'ANNOTATIONS')),
+        Wrap(children: annoItems.map(chip).toList()),
+      ]);
+    }
 
     // P1-06 — Right-edge fade gradient on horizontal toolbar scroll strips
     // signals there's more content off-screen (Duplex/Inconel chips hidden
@@ -8100,6 +8613,7 @@ class _BarAction {
 // ─── Summary bar ──────────────────────────────────────────────────────────────
 
 class _SummaryBar extends StatelessWidget {
+  final Widget? locator;
   final _Tool tool;
   final int pipeCount;
   final VoidCallback onAddPipe;
@@ -8108,7 +8622,10 @@ class _SummaryBar extends StatelessWidget {
   final int dimensioned;
   final String totalCut;
   final ColorScheme cs;
+  final bool side;
   const _SummaryBar({
+    required this.side,
+    required this.locator,
     required this.tool,
     required this.pipeCount,
     required this.onAddPipe,
@@ -8145,6 +8662,10 @@ class _SummaryBar extends StatelessWidget {
       hint = context.tr(
           pl: 'Dotknij, by dodać. Dotknij ponownie, by ustawić DN i typ (CTE). Przytrzymaj, by usunąć.',
           en: 'Tap to place. Tap again to set DN and type (CTE). Hold to remove.');
+    } else if (tool == _Tool.reducer) {
+      hint = context.tr(
+          pl: 'Dotknij redukcji, by zmienić DN, długość, typ lub obrót.',
+          en: 'Tap a reducer to change its sizes, length, type or rotation.');
     } else if (tool == _Tool.tee) {
       hint = context.tr(
           pl: 'Dotknij, by dodać. Dotknij ponownie, by ustawić DN przelotu i odgałęzienia (C/M) lub obrót. Przytrzymaj, by usunąć.',
@@ -8155,9 +8676,10 @@ class _SummaryBar extends StatelessWidget {
           en: 'Tap to place. Tap again to rotate. Hold to remove.');
     }
 
+    final inset = MediaQuery.paddingOf(context);
     return Container(
       color: cs.surfaceContainerHigh,
-      padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
+      padding: EdgeInsets.fromLTRB(12 + inset.left, 6, 12 + inset.right, 6 + inset.bottom),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -8205,7 +8727,28 @@ class _SummaryBar extends StatelessWidget {
                 ),
               ),
             ),
-          if (showAdd)
+          // Never cover a dimension or an elbow label with the editing
+          // controls. Share the existing action row on narrow devices.
+          if (locator != null)
+            Row(children: [
+              Expanded(flex: 2, child: locator!),
+              IconButton(
+                tooltip: context.tr(pl: 'Dodaj odcinek', en: 'Add pipe'),
+                onPressed: onAddPipe,
+                icon: const Icon(Icons.add),
+              ),
+              Expanded(
+                child: TextButton(
+                  style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                  ),
+                  onPressed: onCutList,
+                  child: Text(context.tr(pl: 'Lista cięć', en: 'Cut list'),
+                      textAlign: TextAlign.center),
+                ),
+              ),
+            ])
+          else if (showAdd)
             Wrap(
               alignment: WrapAlignment.center,
               spacing: 8,
@@ -8239,9 +8782,9 @@ class _SummaryBar extends StatelessWidget {
                 child: Text(hint,
                   key: ValueKey<String>(hint),
                   style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant),
-                  maxLines: MediaQuery.sizeOf(context).height > 500 ? 3 : 2,
+                  maxLines: side ? null : MediaQuery.sizeOf(context).height > 500 ? 3 : 2,
                   textAlign: TextAlign.center,
-                  overflow: TextOverflow.ellipsis),
+                  overflow: side ? TextOverflow.visible : TextOverflow.ellipsis),
               ),
             ),
           ]),
@@ -8405,6 +8948,8 @@ class _Painter extends CustomPainter {
   /// renders its result. Missing key ⇒ nothing to render, never a fallback
   /// formula.
   final Map<_Seg, double> cutBySeg;
+  final Map<_Seg, int> displayedDn;
+  final Set<int> reversedForReading;
 
   /// Segments whose CUT is drawn but not yet to be trusted (a reference
   /// never picked at a flange / valve, a header drawn in two at an olet):
@@ -8414,8 +8959,13 @@ class _Painter extends CustomPainter {
 
   final bool english;
 
+  // At the automatic close-up only the requested run gets numbers.
+  // Panning, zooming, fitting the whole sketch and export show all runs.
+  final _Seg? focusedPipe;
+
   const _Painter({
     required this.items,
+    this.focusedPipe,
     required this.version,
     required this.dragA,
     required this.dragB,
@@ -8425,6 +8975,8 @@ class _Painter extends CustomPainter {
     required this.mapping,
     required this.projectName,
     required this.cutBySeg,
+    required this.displayedDn,
+    required this.reversedForReading,
     this.doubtful = const {},
     this.hasUnconfirmedCuts = false,
     required this.english,
@@ -8505,8 +9057,8 @@ class _Painter extends CustomPainter {
   Rect _legendArea(Size size) =>
       Rect.fromLTWH(size.width - 80, size.height - 88, 80, 88);
 
-  bool _statusFits(Size size) => showStatusBox && !_coversSketch(_statusArea(size));
-  bool _legendFits(Size size) => showColorLegend && !_coversSketch(_legendArea(size));
+  bool _statusFits(Size size) => showStatusBox && size.width >= 184 && size.height >= 110 && !_coversSketch(_statusArea(size));
+  bool _legendFits(Size size) => showColorLegend && size.width >= 80 && size.height >= 88 && !_coversSketch(_legendArea(size));
 
   void _drawColorLegend(Canvas canvas, Size size) {
     const boxW = 60.0;
@@ -8595,7 +9147,7 @@ class _Painter extends CustomPainter {
         if (it.t != _Tool.pipe) continue;
         pipeCount++;
         final c = it.calc;
-        if (c == null || c.needsCheck) continue;
+        if (c == null || c.needsCheck || doubtful.contains(it)) continue;
         dimensioned++;
         // Same engine result the cut list and the summary bar print. The
         // legacy `c.cutMm` shortcut here is what made the title block on the
@@ -8796,20 +9348,28 @@ class _Painter extends CustomPainter {
 
   Iterable<Rect> _drawItems(Canvas canvas, Size size) {
     final viewport = (-viewOffset / viewScale) & (size / viewScale);
+    final chain = items.whereType<_Seg>().where((p) => p.t == _Tool.pipe).length >= 4 &&
+        items.whereType<_Comp>().where((c) => c.t == _Tool.elbow90 || c.t == _Tool.elbow45).length >= 2;
+    final compact = chain || displayedDn.length >= 4 || items.whereType<_Seg>().any(
+        (p) => p.t == _Tool.pipe && (p.b - p.a).distance <= s * 2.01);
     final occupied = <Rect>[
       if (compassArea case final area?)
         ((area.topLeft - viewOffset) / viewScale) & (area.size / viewScale),
-      if (_statusFits(size))
+      // A dimension belongs next to its pipe. On the phone let paint()
+      // hide optional panels instead of pushing it across another run.
+      if ((printMode || compact) && _statusFits(size))
         Rect.fromLTWH(viewport.left, viewport.bottom - 110 / viewScale,
             184 / viewScale, 110 / viewScale),
-      if (_legendFits(size))
+      if ((printMode || compact) && _legendFits(size))
         Rect.fromLTWH(viewport.right - 80 / viewScale, viewport.bottom - 88 / viewScale,
             80 / viewScale, 88 / viewScale),
       for (final c in items.whereType<_Comp>())
         if (c.t.isWeld)
-          Rect.fromCircle(center: c.pos + const Offset(5, -6), radius: 14)
-        else
-          Rect.fromCircle(center: c.pos, radius: 22),
+          Rect.fromCircle(center: c.pos, radius: 6)
+        else ...[
+          Rect.fromCircle(center: c.pos, radius: 16),
+          if (!c.hasScanTag) Rect.fromCircle(center: _jointPoint(c), radius: 9),
+        ],
     ];
     for (final it in items) {
       if (it is _Seg) _drawSeg(canvas, it.a, it.b, it.t, alpha: 1.0);
@@ -8831,27 +9391,59 @@ class _Painter extends CustomPainter {
     // Axis label on every pipe — small chip at midpoint, opposite side from
     // the dimension chip if the segment has one. Off-axis lines get a warning
     // colour to flag drafting errors (sloped pipes are rare in iso).
-    var pipeNumber = 0;
-    for (final it in items) {
-      if (it is _Seg && it.t == _Tool.pipe) {
-        _drawAxisTag(canvas, it, ++pipeNumber, occupied);
+    final pipes = items.whereType<_Seg>().where((p) => p.t == _Tool.pipe).indexed.toList();
+    // Give branches first choice of space beside a horizontal header.
+    // Keep the original route numbering regardless of paint order.
+    if (compact && displayedDn.isNotEmpty && !chain) {
+      pipes.sort((a, b) {
+        bool level(_Seg p) => (p.a.dy - p.b.dy).abs() < .01;
+        if (level(a.$2) == level(b.$2)) return a.$1.compareTo(b.$1);
+        return level(a.$2) ? 1 : -1;
+      });
+    }
+    bool showDimensions(_Seg pipe) =>
+        focusedPipe == null || identical(pipe, focusedPipe);
+    for (final (index, it) in pipes) {
+      if (!showDimensions(it)) continue;
+      if (compact && it.calc != null) {
+        _drawDim(canvas, it, occupied, viewport, pipeNumber: index + 1);
+      } else {
+        _drawAxisTag(canvas, it, index + 1, occupied);
       }
     }
     for (final it in items) {
-      if (it is _Seg && it.calc != null) _drawDim(canvas, it, occupied);
-    }
-    for (final it in items) {
-      if (it is _Seg && it.hasSlope) _drawSlope(canvas, it);
-    }
-    for (final it in items) {
-      if (it is _Comp) {
-        _drawComp(canvas, it);
-        if (it.label.isNotEmpty) _drawCompLabel(canvas, it);
-        if (it.isElbow && (it.dn ?? 0) > 0) {
-          _drawElbowSpecLabel(canvas, it, viewport, occupied);
-        }
-        _drawMissingDataRing(canvas, it, viewport, occupied);
+      if (it is _Seg && showDimensions(it) &&
+          it.calc != null && (!compact || it.t != _Tool.pipe)) {
+        _drawDim(canvas, it, occupied, viewport);
       }
+    }
+    for (final it in items) {
+      if (it is _Seg && showDimensions(it) && it.hasSlope) _drawSlope(canvas, it);
+    }
+    for (final it in items.whereType<_Comp>()) {
+      _drawComp(canvas, it);
+    }
+    // Never pull an off-screen fitting's label into the close-up of
+    // another pipe. Its leader has no visible anchor there and the box
+    // can cover the selected ISO or CUT. Keep every item for export.
+    final visibleFittings = items.whereType<_Comp>().where(
+        (part) => printMode || viewport.contains(part.pos));
+    // Reserve room beside the weld before placing the larger fitting cards.
+    for (final it in visibleFittings) {
+      if (it.t.isWeld && it.label.isNotEmpty) {
+        _drawCompLabel(canvas, it, viewport, occupied);
+      }
+    }
+    for (final it in visibleFittings) {
+      if (it.hasScanTag && !it.isElbow) {
+        _drawScanJunction(canvas, it, viewport, occupied);
+      } else if (!it.t.isWeld && it.label.isNotEmpty && !it.hasScanTag) {
+        _drawCompLabel(canvas, it, viewport, occupied);
+      }
+      if (it.isElbow && (it.dn ?? 0) > 0) {
+        _drawElbowSpecLabel(canvas, it, viewport, occupied);
+      }
+      _drawMissingDataRing(canvas, it, viewport, occupied);
     }
     _drawJointLabels(canvas);
     _drawSpoolNumbers(canvas);
@@ -8915,6 +9507,16 @@ class _Painter extends CustomPainter {
   /// weld map. Sort order is top-to-bottom, left-to-right so the alphabet
   /// runs across the drawing in reading order. Index-based assignment is
   /// recomputed every frame — no storage on _Comp.
+  Offset _jointPoint(_Comp c) {
+    // Keep the letter off both legs, especially an open outlet pointing
+    // down-left. There is no pipe beyond that stub to reveal its direction.
+    final downLeft = c.isElbow && (c.dir == 4 || c.dir2 == 4);
+    final downRight = c.isElbow && (c.dir == 5 || c.dir2 == 5);
+    return c.pos + (downLeft && downRight
+        ? Offset(0, -s * .5)
+        : Offset(s * (downLeft ? .42 : -.42), s * .4));
+  }
+
   void _drawJointLabels(Canvas canvas) {
     final tagged = <_Comp>[];
     for (final it in items) {
@@ -8935,14 +9537,11 @@ class _Painter extends CustomPainter {
 
     for (int i = 0; i < tagged.length; i++) {
       final c = tagged[i];
+      // Imported fittings already carry their scan ID on the callout.
+      // Keep other joints in their existing reading order.
+      if (c.hasScanTag) continue;
       final letter = _alphaLabel(i);
-      // Keep the letter off both legs, especially an open outlet pointing
-      // down-left. There is no pipe beyond that stub to reveal its direction.
-      final downLeft = c.isElbow && (c.dir == 4 || c.dir2 == 4);
-      final downRight = c.isElbow && (c.dir == 5 || c.dir2 == 5);
-      final pos = c.pos + (downLeft && downRight
-          ? Offset(0, -s * .5)
-          : Offset(s * (downLeft ? .42 : -.42), s * .4));
+      final pos = _jointPoint(c);
       const r = 7.5;
       canvas.drawCircle(pos, r, Paint()..color = cs.surface);
       canvas.drawCircle(
@@ -9048,6 +9647,24 @@ class _Painter extends CustomPainter {
   /// Tiny coloured chip with the axis Roman numeral ("I", "II", "III") so the
   /// monter sees at a glance which 3D direction this pipe runs in. Drawn on
   /// the opposite side from the dim chip to avoid overlap.
+  String _pipeIdentifier(_Seg seg, int pipeNumber) {
+    // The workshop typeface has no dependable vertical arrow glyphs.
+    final axisText = switch (_pipeAxisTagText(seg, mapping,
+        reversed: reversedForReading.contains(pipeNumber - 1))) {
+      '↑' => english ? 'UP' : 'GÓRA',
+      '↓' => english ? 'DOWN' : 'DÓŁ',
+      final tag => english ? tag : tag.replaceAll('UP', 'GÓRA').replaceAll('DOWN', 'DÓŁ'),
+    };
+    final dn = displayedDn[seg] ?? seg.pipeDn;
+    final size = dn == null ? '' : ' · DN$dn';
+    return '${sketchPipeLabel(pipeNumber)} · $axisText$size${seg.sourceTag}';
+  }
+
+  // Keep the paired CUT/ISO readings legible in a fitted phone view.
+  // Limit growth on dense sheets and keep print scale independent of zoom.
+  double get _labelScale =>
+      printMode ? 1.0 : (.98 / viewScale).clamp(1.0, 1.7).toDouble();
+
   void _drawAxisTag(Canvas canvas, _Seg seg, int pipeNumber, List<Rect> occupied) {
     final axis = _hasSpatialSlope(seg) ? _Axis.off : _classifyAxis(seg.a, seg.b);
     final mid = (seg.a + seg.b) / 2;
@@ -9057,7 +9674,6 @@ class _Painter extends CustomPainter {
     final norm = Offset(-d.dy / len, d.dx / len);
     // On paper, keep the identifiers in one lane even if a measurement is missing.
     final side = printMode || seg.calc != null ? -1.0 : 1.0;
-    final pos = mid + norm * 15 * side;
 
     // Print uses the bright tint and darkens it below, as on previous PDFs.
     final brightness = printMode
@@ -9066,21 +9682,23 @@ class _Painter extends CustomPainter {
     final color = axis == _Axis.off
         ? (seg.spatialDirection != null ? cs.secondary : cs.error)
         : axis.ink(brightness);
-    final axisText = _pipeAxisTagText(seg, mapping);
-    final text = printMode ? '${sketchPipeLabel(pipeNumber)} · $axisText' : axisText;
+    final text = _pipeIdentifier(seg, pipeNumber);
     final ink = printMode ? Color.alphaBlend(Colors.black54, color) : color;
     final tp = TextPainter(
       text: TextSpan(
         text: text,
         style: TextStyle(fontFamily: kWorkshopFontFamily, 
           color: ink,
-          fontSize: 10,
+          fontSize: 10 * _labelScale,
           fontWeight: FontWeight.w900,
           letterSpacing: 0.5,
         ),
       ),
       textDirection: TextDirection.ltr,
     )..layout();
+    final clearance = (norm.dx.abs() * (tp.width + 8) +
+        norm.dy.abs() * (tp.height + 3)) / 2;
+    final pos = mid + norm * (clearance + 5).clamp(15.0, double.infinity) * side;
     final rect = Rect.fromCenter(
         center: pos, width: tp.width + 8, height: tp.height + 3);
     occupied.add(rect);
@@ -9204,7 +9822,8 @@ class _Painter extends CustomPainter {
   ///   3. 30° tick-marks at both ends (iso convention — not arrows),
   ///   4. the dimension value centred on the dim line with a small surface
   ///      backdrop so it stays legible over the grid.
-  void _drawDim(Canvas canvas, _Seg seg, List<Rect> occupied) {
+  void _drawDim(Canvas canvas, _Seg seg, List<Rect> occupied, Rect viewport,
+      {int? pipeNumber}) {
     final c = seg.calc!;
     final d = seg.b - seg.a;
     final len = d.distance;
@@ -9258,15 +9877,17 @@ class _Painter extends CustomPainter {
       ..strokeWidth = 0.9
       ..strokeCap = StrokeCap.round;
 
-    // 1. Extension lines.
-    canvas.drawLine(seg.a + norm * 4, beyondA, thin);
-    canvas.drawLine(seg.b + norm * 4, beyondB, thin);
-    // 2. Dim line.
-    canvas.drawLine(extA, extB, thin);
-    // 3. 30° tick marks at both ends.
-    final tickHalf = Offset(unit.dx + norm.dx, unit.dy + norm.dy) * 3.5;
-    canvas.drawLine(extA - tickHalf, extA + tickHalf, thin);
-    canvas.drawLine(extB - tickHalf, extB + tickHalf, thin);
+    if (pipeNumber == null) {
+      // 1. Extension lines.
+      canvas.drawLine(seg.a + norm * 4, beyondA, thin);
+      canvas.drawLine(seg.b + norm * 4, beyondB, thin);
+      // 2. Dim line.
+      canvas.drawLine(extA, extB, thin);
+      // 3. 30° tick marks at both ends.
+      final tickHalf = Offset(unit.dx + norm.dx, unit.dy + norm.dy) * 3.5;
+      canvas.drawLine(extA - tickHalf, extA + tickHalf, thin);
+      canvas.drawLine(extB - tickHalf, extB + tickHalf, thin);
+    }
 
     String label;
     if (isRef) {
@@ -9289,12 +9910,21 @@ class _Painter extends CustomPainter {
       if (isDoubtful) label = '! $label ?';
     }
 
+    // A fitter comparing the sheet with the saw list must know which
+    // number includes take-outs. Never tag a reference or a guide as CUT.
+    final showCut = seg.t == _Tool.pipe && cutUsable && !isDoubtful;
     final tp = TextPainter(
       text: TextSpan(
-        text: label,
-        style: TextStyle(fontFamily: kWorkshopFontFamily, 
+        text: showCut ? null : label,
+        children: showCut
+            ? [
+                TextSpan(text: 'CUT ', style: TextStyle(fontSize: 10 * _labelScale)),
+                TextSpan(text: label),
+              ]
+            : null,
+        style: TextStyle(fontFamily: kWorkshopFontFamily,
           color: isRef ? cs.onSurfaceVariant : accent,
-          fontSize: 13,
+          fontSize: 13 * _labelScale,
           fontWeight: FontWeight.w900,
           fontStyle: isRef ? FontStyle.italic : FontStyle.normal,
         ),
@@ -9305,16 +9935,16 @@ class _Painter extends CustomPainter {
     // Lay out the two horizontal labels as a single block. Moving the
     // second row along the pipe normal used to cover the CUT on diagonals.
     TextPainter? sub;
-    if (c.needsCheck) {
+    if (c.needsCheck || (seg.t == _Tool.pipe && !isRef && (!cutUsable || isDoubtful))) {
       sub = TextPainter(
         text: TextSpan(
           text: english ? 'DO NOT CUT' : 'NIE CIĄĆ',
           style: TextStyle(fontFamily: kWorkshopFontFamily, color: cs.error,
-              fontSize: 10, fontWeight: FontWeight.w800),
+              fontSize: 10 * _labelScale, fontWeight: FontWeight.w800),
         ),
         textDirection: TextDirection.ltr,
       )..layout();
-    } else if (isCut && cutUsable && base.isFinite && base != cutMm) {
+    } else if (base.isFinite && (showCut || (isCut && cutUsable && base != cutMm))) {
       final isoStr = base == base.roundToDouble()
           ? base.toStringAsFixed(0)
           : base.toStringAsFixed(1);
@@ -9324,7 +9954,7 @@ class _Painter extends CustomPainter {
           style: TextStyle(
             fontFamily: kWorkshopFontFamily,
             color: cs.onSurfaceVariant,
-            fontSize: 9,
+            fontSize: 10 * _labelScale,
             fontWeight: FontWeight.w700,
           ),
         ),
@@ -9333,6 +9963,30 @@ class _Painter extends CustomPainter {
     }
     final width = math.max(tp.width, sub?.width ?? 0.0) + 6;
     final height = tp.height + (sub?.height ?? 0.0) + 2;
+    // On tightly spaced bends a detached CUT and separate axis tag can
+    // suggest the wrong pipe. Keep the whole measurement on one leader.
+    if (pipeNumber != null) {
+      final tag = TextPainter(
+        text: TextSpan(text: _pipeIdentifier(seg, pipeNumber),
+            style: TextStyle(fontFamily: kWorkshopFontFamily, fontSize: 10 * _labelScale,
+                fontWeight: FontWeight.w800, color: cs.onSurface)),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      final origin = (seg.a + seg.b) / 2;
+      final box = _elbowLabelRect(origin, math.max(width, tag.width + 8),
+          height + tag.height + 4, viewport, occupied);
+      _leader(canvas, origin, box, occupied, accent);
+      occupied.add(box);
+      final frame = RRect.fromRectAndRadius(box, const Radius.circular(4));
+      canvas.drawRRect(frame, Paint()..color = cs.surface);
+      canvas.drawRRect(frame, thin..style = PaintingStyle.stroke);
+      var y = box.top + 2;
+      for (final row in [tag, tp, if (sub != null) sub]) {
+        row.paint(canvas, Offset(box.center.dx - row.width / 2, y));
+        y += row.height;
+      }
+      return;
+    }
     final mid = (extA + extB) / 2;
     final clearance = (width * norm.dx.abs() + height * norm.dy.abs()) / 2 + 1;
     final anchor = mid + norm * clearance;
@@ -9352,7 +10006,13 @@ class _Painter extends CustomPainter {
         if (cost == 0) break;
       }
     }
-    final chip = best!;
+    var chip = best!;
+    if (lowest > 0 && seg.t == _Tool.pipe) {
+      // Preserve the link to this span when two dimensions compete for
+      // the same space or a compass occupies the normal label position.
+      chip = _elbowLabelRect(mid, width, height, viewport, occupied);
+      _leader(canvas, mid, chip, occupied, accent);
+    }
     canvas.drawRect(chip, Paint()..color = cs.surface.withValues(alpha: 0.95));
     occupied.add(chip);
     tp.paint(canvas, Offset(chip.center.dx - tp.width / 2, chip.top + 1));
@@ -10644,23 +11304,68 @@ class _Painter extends CustomPainter {
   // same labels also avoid welds, dimensions and other bends in the PDF.
   Rect _elbowLabelRect(Offset point, double width, double height,
       Rect viewport, List<Rect> occupied) {
-    final x = width / 2 + 26, y = height / 2 + 26;
-    final offsets = [
-      Offset(0, -y), Offset(0, y), Offset(x, 0), Offset(-x, 0),
-      Offset(x, -y), Offset(x, y), Offset(-x, -y), Offset(-x, y),
-    ];
+    Iterable<Offset> candidates() sync* {
+      for (final gap in const [20.0, 36.0, 52.0, 70.0, 92.0, 116.0]) {
+        final x = width / 2 + gap, y = height / 2 + gap;
+        yield* [Offset(0, -y), Offset(0, y), Offset(x, 0), Offset(-x, 0),
+          Offset(x, -y), Offset(x, y), Offset(-x, -y), Offset(-x, y),
+          Offset(x / 2, -y), Offset(-x / 2, -y), Offset(x / 2, y), Offset(-x / 2, y),
+          Offset(x, -y / 2), Offset(-x, -y / 2), Offset(x, y / 2), Offset(-x, y / 2)];
+      }
+      // A phone can leave a slot between a CUT and the legend narrower
+      // than the fixed steps above. Slide along the neighbouring card's
+      // edge before accepting an overlap. Keep the leader near its joint.
+      final x = width / 2 + 20, y = height / 2 + 20;
+      final nearby = Rect.fromCenter(center: point,
+          width: 2 * (width + 32), height: 2 * (height + 32));
+      for (final box in occupied.reversed) {
+        if (!nearby.overlaps(box)) continue;
+        for (final gap in {(6 / viewScale).clamp(4.0, 12.0), 4.0}) {
+          for (final dx in [box.left - point.dx - width / 2 - gap,
+                            box.right - point.dx + width / 2 + gap]) {
+            if (dx.abs() > x) continue;
+            yield Offset(dx, y);
+            yield Offset(dx, -y);
+          }
+          for (final dy in [box.top - point.dy - height / 2 - gap,
+                            box.bottom - point.dy + height / 2 + gap]) {
+            if (dy.abs() > y) continue;
+            yield Offset(x, dy);
+            yield Offset(-x, dy);
+          }
+        }
+      }
+    }
     Rect? best;
     var lowest = double.infinity;
-    for (final offset in offsets) {
+    for (final offset in candidates()) {
       final rect = Rect.fromCenter(center: point + offset, width: width, height: height);
       final padded = rect.inflate(2);
       var cost = viewport.contains(padded.topLeft) && viewport.contains(padded.bottomRight)
           ? 0.0 : 1000.0;
+      final line = Rect.fromPoints(point, rect.center).inflate(1);
       for (final box in occupied) {
-        if (padded.overlaps(box)) cost += 10;
+        if (padded.overlaps(box)) {
+          cost += 10;
+        } else if (!box.contains(point) && line.overlaps(box)) {
+          // A leader crossing a different label makes the callout ambiguous.
+          final delta = box.center - point;
+          if ((delta.dx * offset.dy - delta.dy * offset.dx).abs() <=
+              offset.dy.abs() * box.width / 2 + offset.dx.abs() * box.height / 2) {
+            cost += 1;
+          }
+        }
       }
       for (final pipe in items.whereType<_Seg>()) {
         final d = pipe.b - pipe.a;
+        // Prefer a leader on the same side of each neighbouring run.
+        final cross = offset.dx * d.dy - offset.dy * d.dx;
+        if (cross.abs() > 1e-6) {
+          final r = pipe.a - point;
+          final t = (r.dx * d.dy - r.dy * d.dx) / cross;
+          final u = (r.dx * offset.dy - r.dy * offset.dx) / cross;
+          if (t > .01 && t < 1 && u >= 0 && u <= 1) cost += 5;
+        }
         if (!Rect.fromPoints(pipe.a, pipe.b).inflate(3).overlaps(padded)) continue;
         // Project both the label and the pipe onto the pipe normal.
         final delta = rect.center - pipe.a;
@@ -10686,27 +11391,29 @@ class _Painter extends CustomPainter {
     final dn = c.dn;
     if (dn == null) return;
     final row = elbowTakeoutForDn(dn);
-    final subtype = c.elbowSubtype ??
-        (c.t == _Tool.elbow45 ? _ElbowSubtype.lr45 : _ElbowSubtype.lr90);
+    final subtype = c.elbowSubtype;
+    final angle = c.t == _Tool.elbow45 ? '45°' : '90°';
     // The automatic cut only uses a confirmed take-out. A catalogue suggestion
     // belongs in the editor and must not read like an applied deduction here.
     final cte = _axialTakeoutOf(c) ?? 0;
 
+    final scale = _labelScale;
+    final tag = c.hasScanTag ? '${c.scanRef} · ' : '';
     final line1 = TextSpan(
-      text: row == null ? 'DN$dn' : 'DN$dn  ${row.nps}"',
+      text: row == null ? '${tag}DN$dn' : '${tag}DN$dn  ${row.nps}"',
       style: TextStyle(fontFamily: kWorkshopFontFamily, 
         color: cs.onSurface,
-        fontSize: 9.5,
+        fontSize: 9.5 * scale,
         fontWeight: FontWeight.w800,
       ),
     );
     final line2 = TextSpan(
       children: [
         TextSpan(
-          text: '${subtype.label}  ',
+          text: '${subtype?.label ?? angle}  ',
           style: TextStyle(fontFamily: kWorkshopFontFamily, 
             color: cs.onSurfaceVariant,
-            fontSize: 9,
+            fontSize: 9 * scale,
           ),
         ),
         TextSpan(
@@ -10715,7 +11422,7 @@ class _Painter extends CustomPainter {
               : isoElbowWarning(dn: dn, cteMm: cte, english: english),
           style: TextStyle(fontFamily: kWorkshopFontFamily,
             color: cte > 0 ? cs.tertiary : cs.error,
-            fontSize: 9.5,
+            fontSize: 9.5 * scale,
             fontWeight: FontWeight.w900,
           ),
         ),
@@ -10725,16 +11432,16 @@ class _Painter extends CustomPainter {
     // Bend radius of a B16.9 elbow = the 90° centre-to-end A of its family
     // (LR: 1.5 × NPS, SR: 1 × NPS) — NOT 1.5 × DN in millimetres, which put
     // DN100 at 150 instead of 152 and DN20 at 30 instead of 38.
-    final radiusMm = isoMatchedElbowRadiusMm(dn, subtype.name, cte);
+    final radiusMm = subtype == null ? null : isoMatchedElbowRadiusMm(dn, subtype.name, cte);
     final line3 = TextSpan(
       text: radiusMm == null
-          ? 'R ?'
+          ? (english ? 'Check radius' : 'Sprawdź promień')
           : isLR
               ? 'R=1.5D · R=$radiusMm mm'
               : 'R=1.0D · R=$radiusMm mm',
       style: TextStyle(fontFamily: kWorkshopFontFamily, 
         color: cs.onSurfaceVariant,
-        fontSize: 8.5,
+        fontSize: 8.5 * scale,
       ),
     );
     final tp1 = TextPainter(text: line1, textDirection: TextDirection.ltr)
@@ -10746,10 +11453,8 @@ class _Painter extends CustomPainter {
     final w = math.max(math.max(tp1.width, tp2.width), tp3.width) + 8;
     final h = tp1.height + tp2.height + tp3.height + 5;
     final rect = _elbowLabelRect(c.pos, w, h, viewport, occupied);
+    _leader(canvas, c.pos, rect, occupied, cs.tertiary);
     occupied.add(rect);
-    final delta = rect.center - c.pos;
-    canvas.drawLine(c.pos + delta * (9 / delta.distance), rect.center,
-        Paint()..color = cs.tertiary.withValues(alpha: .55)..strokeWidth = 1);
     canvas.drawRRect(
       RRect.fromRectAndRadius(rect, const Radius.circular(4)),
       Paint()..color = cs.surface.withValues(alpha: 0.95),
@@ -10767,7 +11472,46 @@ class _Painter extends CustomPainter {
         canvas, Offset(rect.left + 4, rect.top + tp1.height + tp2.height + 3));
   }
 
-  void _drawCompLabel(Canvas canvas, _Comp c) {
+  void _leader(Canvas canvas, Offset anchor, Rect box, List<Rect> occupied, Color color) {
+    final delta = box.center - anchor;
+    final bounds = Rect.fromPoints(anchor, box.center).inflate(1);
+    canvas.save();
+    for (final obstacle in occupied) {
+      if (!obstacle.contains(anchor) && obstacle.overlaps(bounds)) {
+        canvas.clipRect(obstacle, clipOp: ui.ClipOp.difference);
+      }
+    }
+    canvas.drawLine(anchor + delta * (5 / delta.distance), box.center,
+        Paint()..color = color.withValues(alpha: .9)..strokeWidth = 1.35);
+    canvas.restore();
+  }
+
+  void _drawScanJunction(Canvas canvas, _Comp c, Rect viewport, List<Rect> occupied) {
+    final reducer = c.t == _Tool.reducer;
+    final type = reducer
+        ? (english ? 'Reducer' : 'Redukcja')
+        : (english ? 'Tee' : 'Trójnik');
+    final outlet = c.dnOut ?? (reducer ? null : c.dn);
+    final sizes = 'DN${c.dn} / ${outlet == null ? '?' : 'DN$outlet'}';
+    final length = c.physicalLengthMm;
+    final tp = TextPainter(
+      text: TextSpan(
+        style: TextStyle(fontFamily: kWorkshopFontFamily, color: cs.onSurface,
+            fontWeight: FontWeight.w800, fontSize: 9.5 * _labelScale),
+        children: [
+          TextSpan(text: '${c.scanRef} · $type\n'),
+          TextSpan(text: sizes),
+          if (reducer && length != null && length > 0)
+            TextSpan(text: '\nH $length mm', style: TextStyle(color: cs.tertiary)),
+        ],
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    _drawPartTag(canvas, c, tp, viewport, occupied);
+    tp.dispose();
+  }
+
+  void _drawCompLabel(Canvas canvas, _Comp c, Rect viewport, List<Rect> occupied) {
     // Weld labels may carry an NDT inspection suffix (RT/UT/PT/MT/VT) that
     // a fitter appends to flag which method qualified the weld. Render the
     // suffix italic + accent so it reads as metadata, not part of the W-N tag.
@@ -10795,21 +11539,16 @@ class _Painter extends CustomPainter {
           ),
           textDirection: TextDirection.ltr,
         )..layout();
-        final posNdt = c.pos + Offset(s * 0.32, -s * 0.36);
-        final rectNdt = Rect.fromCenter(
-            center: posNdt, width: tpNdt.width + 6, height: tpNdt.height + 3);
-        canvas.drawRRect(
-          RRect.fromRectAndRadius(rectNdt, const Radius.circular(3)),
-          Paint()..color = cs.surface,
-        );
-        tpNdt.paint(
-            canvas, posNdt - Offset(tpNdt.width / 2, tpNdt.height / 2));
+        _drawPartTag(canvas, c, tpNdt, viewport, occupied);
         return;
       }
     }
     final tp = TextPainter(
       text: TextSpan(
-        text: c.label,
+        text: c.t == _Tool.reducer
+            ? c.label.replaceAll('→', '/').replaceAll('ECC↑', english ? 'flat top' : 'góra')
+                .replaceAll('ECC↓', english ? 'flat bottom' : 'dół')
+            : c.label,
         style: TextStyle(fontFamily: kWorkshopFontFamily, 
           color: c.t.isWeld ? cs.error : cs.onSurface,
           fontSize: 10.5,
@@ -10818,6 +11557,10 @@ class _Painter extends CustomPainter {
       ),
       textDirection: TextDirection.ltr,
     )..layout();
+    if (c.t == _Tool.reducer || c.t.isWeld) {
+      _drawPartTag(canvas, c, tp, viewport, occupied);
+      return;
+    }
     final pos = c.t == _Tool.instrument
         ? c.pos
         : c.pos + Offset(s * 0.32, -s * 0.36);
@@ -10830,6 +11573,22 @@ class _Painter extends CustomPainter {
       );
     }
     tp.paint(canvas, pos - Offset(tp.width / 2, tp.height / 2));
+  }
+
+  void _drawPartTag(Canvas canvas, _Comp c, TextPainter tp,
+      Rect viewport, List<Rect> occupied) {
+    final box = _elbowLabelRect(c.pos, tp.width + 8, tp.height + 5, viewport, occupied);
+    _leader(canvas, c.pos, box, occupied, c.t.isWeld ? cs.error : cs.tertiary);
+    occupied.add(box);
+    final card = RRect.fromRectAndRadius(box, const Radius.circular(3));
+    canvas.drawRRect(card, Paint()..color = cs.surface);
+    if (c.hasScanTag) {
+      canvas.drawRRect(card, Paint()
+        ..color = cs.tertiary.withValues(alpha: .55)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = .9);
+    }
+    tp.paint(canvas, box.topLeft + const Offset(4, 2.5));
   }
 
   Paint get _pipePaint => Paint()
@@ -11242,6 +12001,7 @@ class _Painter extends CustomPainter {
 
   @override
   bool shouldRepaint(_Painter old) =>
+      !identical(focusedPipe, old.focusedPipe) ||
       version != old.version ||
       english != old.english ||
       cs != old.cs ||
@@ -11262,10 +12022,13 @@ class _Painter extends CustomPainter {
 // Bottom sheet — batch dimension entry for all pipe segments.
 // ═══════════════════════════════════════════════════════════════════════════
 class _DimensionsSheet extends StatefulWidget {
+  final IsoScanDao scanDao;
+  final SketchLengthEnds? Function(_Seg) endsFor;
   final List<_Seg> segments;
   final Map<_Seg, TextEditingController> controllers;
   final List<_Comp> components;
   final Map<_Comp, TextEditingController> componentControllers;
+  final Map<TextEditingController, List<_Comp>> joinable;
   final String Function(String pl, String en) tr;
   final String Function(_Tool tool) compName;
 
@@ -11275,10 +12038,13 @@ class _DimensionsSheet extends StatefulWidget {
   final int? Function(_Comp comp) dnOf;
 
   const _DimensionsSheet({
+    required this.scanDao,
+    required this.endsFor,
     required this.segments,
     required this.controllers,
     required this.components,
     required this.componentControllers,
+    required this.joinable,
     required this.tr,
     required this.compName,
     required this.dnOf,
@@ -11289,9 +12055,126 @@ class _DimensionsSheet extends StatefulWidget {
 }
 
 class _DimensionsSheetState extends State<_DimensionsSheet> {
+  late bool _showSaved = widget.components.every((c) => c.hasElbowDimension);
+  TextEditingController? _invalid;
+
+  // Count valid entries only. Readiness to cut still belongs to the cut engine.
+  final _entered = <_Seg>{};
+  final _count = ValueNotifier<int>(0);
+
+  double? _length(String text) {
+    if (text.trim().isEmpty) return null;
+    try {
+      final mm = parseIsoExpression(text);
+      return mm > 0 ? mm : null;
+    } on FormatException {
+      return null;
+    }
+  }
+
+  void _updateCount(_Seg seg, String text) {
+    if (_length(text) != null) {
+      _entered.add(seg);
+    } else {
+      _entered.remove(seg);
+    }
+    _count.value = _entered.length;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    for (final entry in widget.controllers.entries) {
+      _updateCount(entry.key, entry.value.text);
+    }
+  }
+
+  @override
+  void dispose() {
+    _count.dispose();
+    super.dispose();
+  }
+
+  Future<void> _useScan(int index, _Seg seg, TextEditingController ctrl) async {
+    final ends = widget.endsFor(seg);
+    if (ends == null) return;
+    FocusScope.of(context).unfocus();
+    final previous = ctrl.text;
+    final mm = await showOwnerBoundBottomSheet<double>(
+        context: context,
+        isScrollControlled: true,
+        builder: (_) => IsoScanLengthPicker(
+            dao: widget.scanDao, label: sketchPipeLabel(index + 1),
+            previous: previous.trim(), ends: ends));
+    if (!mounted || mm == null || ctrl.text != previous ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+    ctrl.text = isoLengthExpression(mm);
+    _updateCount(seg, ctrl.text);
+  }
+
+  Widget _joinOption(_Comp comp, TextEditingController ctrl) {
+    final candidates = widget.joinable[ctrl]!;
+    final saved = candidates.where((c) => c.hasElbowDimension);
+    final target = saved.first.cteMm.toString();
+    final count = candidates.length;
+    bool available() {
+      final text = ctrl.text.trim();
+      if (text.isNotEmpty && text != target) return false;
+      final fields = widget.componentControllers;
+      return saved.every((c) => fields[c] == fields[saved.first] &&
+              fields[c]!.text.trim() == target) &&
+          candidates.where((c) => !c.hasElbowDimension).every((c) => fields[c] == ctrl);
+    }
+
+    if (!available()) return const SizedBox.shrink();
+    return TextButton.icon(
+      key: ValueKey('iso-join-${widget.components.indexOf(comp)}'),
+      icon: const Icon(Icons.link, size: 18),
+      label: Text(widget.tr(
+          'Ustaw wspólne $target mm (×$count)',
+          'Share $target mm (×$count)')),
+      onPressed: () {
+        if (!available()) return;
+        FocusScope.of(context).unfocus();
+        setState(() {
+          final recorded = widget.componentControllers[saved.first]!;
+          for (final c in candidates) {
+            widget.componentControllers[c] = recorded;
+          }
+          _showSaved = true;
+          if (_invalid == ctrl) _invalid = null;
+        });
+      },
+    );
+  }
+
+  void _calculate() {
+    for (final entry in widget.componentControllers.entries) {
+      final text = entry.value.text.trim();
+      if (text.isEmpty && !entry.key.hasElbowDimension) continue;
+      if ((int.tryParse(text) ?? 0) <= 0) {
+        setState(() => _invalid = entry.value);
+        return;
+      }
+    }
+    Navigator.pop(context, true);
+  }
+
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    final groups = <TextEditingController, List<_Comp>>{};
+    var hidden = 0;
+    for (final c in widget.components) {
+      if (!_showSaved && c.hasElbowDimension) {
+        hidden++;
+        continue;
+      }
+      (groups[widget.componentControllers[c]!] ??= []).add(c);
+    }
+    final rows = groups.values.toList(growable: false);
     return DraggableScrollableSheet(
       initialChildSize: 0.8,
       maxChildSize: 0.95,
@@ -11334,12 +12217,19 @@ class _DimensionsSheetState extends State<_DimensionsSheet> {
                         color: cs.primaryContainer,
                         borderRadius: BorderRadius.circular(8),
                       ),
-                      child: Text(
-                        '${widget.segments.length}',
-                        style: TextStyle(fontFamily: kWorkshopFontFamily, 
-                          fontSize: 12,
-                          fontWeight: FontWeight.w800,
-                          color: cs.onPrimaryContainer,
+                      child: ValueListenableBuilder<int>(
+                        valueListenable: _count,
+                        builder: (context, count, _) => Text(
+                          '$count / ${widget.segments.length}',
+                          semanticsLabel: widget.tr(
+                            'Wpisano $count z ${widget.segments.length} wymiarów',
+                            '$count of ${widget.segments.length} lengths entered',
+                          ),
+                          style: TextStyle(fontFamily: kWorkshopFontFamily,
+                            fontSize: 14,
+                            fontWeight: FontWeight.w800,
+                            color: cs.onPrimaryContainer,
+                          ),
                         ),
                       ),
                     ),
@@ -11349,13 +12239,16 @@ class _DimensionsSheetState extends State<_DimensionsSheet> {
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 16),
                 child: Text(
-                  widget.tr(
-                    'Wprowadź wymiar ISO dla każdej rury (np. "3000", "3000+525-80", "5*200+150"). Puste pole = bez wymiaru.',
-                    'Enter ISO dimension for each pipe (e.g. "3000", "3000+525-80", "5*200+150"). Empty = no dimension.',
+                  _invalid != null
+                      ? widget.tr('Sprawdź zaznaczony wymiar komponentu poniżej.',
+                          'Check the highlighted component dimension below.')
+                      : widget.tr(
+                    'R1, R2… jak na szkicu. Wpisz mm, działanie lub użyj ikony skanera. Nieznany wymiar zostaw pusty.',
+                    'R1, R2… match the sketch. Enter mm, a calculation or tap the scanner icon. Leave unknown lengths blank.',
                   ),
                   style: TextStyle(fontFamily: kWorkshopFontFamily, 
-                    fontSize: 11,
-                    color: cs.onSurfaceVariant,
+                    fontSize: 12,
+                    color: _invalid != null ? cs.error : cs.onSurfaceVariant,
                     height: 1.4,
                   ),
                 ),
@@ -11369,7 +12262,7 @@ class _DimensionsSheetState extends State<_DimensionsSheet> {
                   itemCount: widget.segments.length +
                       (widget.components.isEmpty
                           ? 0
-                          : 1 + widget.components.length),
+                          : 1 + rows.length + (hidden > 0 ? 1 : 0)),
                   separatorBuilder: (_, __) => const SizedBox(height: 8),
                   itemBuilder: (context, i) {
                     if (i >= widget.segments.length) {
@@ -11395,9 +12288,26 @@ class _DimensionsSheetState extends State<_DimensionsSheet> {
                           ]),
                         );
                       }
-                      final comp = widget.components[compIdx - 1];
+                      if (compIdx > rows.length) {
+                        return OutlinedButton.icon(
+                          key: const ValueKey('iso-edit-saved-elbows'),
+                          onPressed: () => setState(() => _showSaved = true),
+                          icon: const Icon(Icons.edit_outlined),
+                          label: Text(widget.tr('Edytuj zapisane kolana ($hidden)',
+                              'Edit saved elbows ($hidden)')),
+                        );
+                      }
+                      final group = rows[compIdx - 1];
+                      final comp = group.first;
                       final cctrl = widget.componentControllers[comp]!;
                       final resolvedDn = widget.dnOf(comp);
+                      final linked = [
+                        if (group.length == 1)
+                          for (final (index, pipe) in widget.segments.indexed)
+                            if ((pipe.a - comp.pos).distance < kSketchJointTolerance ||
+                                (pipe.b - comp.pos).distance < kSketchJointTolerance)
+                              sketchPipeLabel(index + 1),
+                      ];
                       // Was `comp.dn`, which is null on exactly the fittings
                       // that land in this list — the row said "Trójnik" with
                       // no size next to a pre-filled table value.
@@ -11429,26 +12339,40 @@ class _DimensionsSheetState extends State<_DimensionsSheet> {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  '${widget.compName(comp.t)}$dnTag',
+                                  '${widget.compName(comp.dimensionTool)}$dnTag'
+                                  '${comp.elbowSubtype == null ? "" : comp.shortRadius ? " · SR" : " · LR"}'
+                                  '${group.length > 1 ? "  × ${group.length}" : ""}'
+                                  '${linked.isEmpty ? "" : " · ${linked.join(" / ")}"}',
                                   style: const TextStyle(fontFamily: kWorkshopFontFamily, 
                                       fontSize: 12,
                                       fontWeight: FontWeight.w700),
                                 ),
                                 const SizedBox(height: 4),
                                 TextField(
+                                  key: ValueKey('iso-component-${widget.components.indexOf(comp)}'),
                                   controller: cctrl,
+                                  onChanged: (_) {
+                                    if (cctrl == _invalid || widget.joinable.isNotEmpty) {
+                                      setState(() {
+                                        if (cctrl == _invalid) _invalid = null;
+                                      });
+                                    }
+                                  },
                                   keyboardType: numberKeyboard(decimal: false),
                                   inputFormatters: numberInputFormatters(decimal: false),
                                   textInputAction: TextInputAction.next,
                                   decoration: InputDecoration(
                                     isDense: true,
+                                    errorText: cctrl == _invalid ? widget.tr(
+                                        'Wpisz wymiar większy od zera', 'Enter a length above zero') : null,
+                                    errorMaxLines: 2,
                                     // Tee / olet ask for a CTE too, not a body
                                     // length — the old `isElbow` test showed
                                     // them the wrong prompt entirely.
                                     hintText: isAxial
                                         ? widget.tr(
-                                            'Do osi (CTE) np. 76',
-                                            'Centre-to-end e.g. 76')
+                                            'Wymiar do osi',
+                                            'Centre-to-end')
                                         : widget.tr(
                                             'Długość fizyczna np. 178',
                                             'Physical length e.g. 178'),
@@ -11456,6 +12380,23 @@ class _DimensionsSheetState extends State<_DimensionsSheet> {
                                     border: const OutlineInputBorder(),
                                   ),
                                 ),
+                                if (widget.joinable.containsKey(cctrl)) _joinOption(comp, cctrl),
+                                if (group.length > 1)
+                                  Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
+                                    Text(widget.tr('Wspólny wymiar do osi', 'Shared centre-to-end'),
+                                        style: Theme.of(context).textTheme.bodySmall),
+                                    TextButton(
+                                      key: ValueKey('iso-separate-${widget.components.indexOf(comp)}'),
+                                      onPressed: () => setState(() {
+                                        for (final other in group.skip(1)) {
+                                          final restore = !comp.hasElbowDimension && other.hasElbowDimension;
+                                          widget.componentControllers[other] = TextEditingController(
+                                              text: restore ? other.cteMm.toString() : cctrl.text);
+                                        }
+                                      }),
+                                      child: Text(widget.tr('Wpisz osobno', 'Enter separately')),
+                                    ),
+                                  ]),
                               ],
                             ),
                           ),
@@ -11486,45 +12427,62 @@ class _DimensionsSheetState extends State<_DimensionsSheet> {
                               color: cs.primary.withValues(alpha: 0.15),
                               shape: BoxShape.circle,
                             ),
-                            child: Text(
-                              '${i + 1}',
-                              style: TextStyle(fontFamily: kWorkshopFontFamily, 
-                                fontWeight: FontWeight.w800,
-                                color: cs.primary,
-                                fontSize: 13,
+                            padding: const EdgeInsets.all(3),
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                sketchPipeLabel(i + 1),
+                                style: TextStyle(fontFamily: kWorkshopFontFamily,
+                                  fontWeight: FontWeight.w800,
+                                  color: cs.primary,
+                                  fontSize: 13,
+                                ),
                               ),
                             ),
                           ),
                           const SizedBox(width: 10),
                           Expanded(
-                            // No `onChanged: setState` here — the row's
-                            // visual state doesn't depend on the typed
-                            // text, only `seg.calc` (which is captured at
-                            // sheet open). Calling setState on every
-                            // keystroke would rebuild the entire ListView
-                            // (N rows) for nothing — visible jank on
-                            // routes with 50+ pipes. Controller text is
-                            // read once on save in `_enterAllDimensions`.
-                            child: TextField(
-                              controller: ctrl,
-                              keyboardType: numberKeyboard(signed: true),
-                              inputFormatters: isoExpressionInputFormatters(),
-                              textInputAction:
-                                  i == widget.segments.length - 1
-                                      ? TextInputAction.done
-                                      : TextInputAction.next,
-                              decoration: InputDecoration(
-                                isDense: true,
-                                helperText: seg.calc?.needsCheck == true
+                            child: ValueListenableBuilder<TextEditingValue>(
+                              valueListenable: ctrl,
+                              builder: (context, value, _) {
+                                final text = value.text.trim();
+                                final mm = _length(text);
+                                final invalid = text.isNotEmpty && mm == null;
+                                final helper = seg.calc?.needsCheck == true
                                     ? widget.tr('Do sprawdzenia · bez CUT', 'To verify · no CUT')
-                                    : null,
-                                helperMaxLines: 3,
-                                hintText: widget.tr(
-                                    'Wymiar ISO (mm)',
-                                    'ISO dimension (mm)'),
-                                suffixText: 'mm',
-                                border: const OutlineInputBorder(),
-                              ),
+                                    : _CutCalc(text).isReference
+                                        ? widget.tr('Wymiar pomocniczy · bez CUT', 'Reference only · no CUT')
+                                        : mm != null && double.tryParse(text.replaceAll(',', '.')) == null
+                                            ? 'ISO = ${isoLengthExpression(mm)} mm'
+                                            : null;
+                                return TextField(
+                                  key: ValueKey('iso-run-${i + 1}'),
+                                  onChanged: (v) => _updateCount(seg, v),
+                                  controller: ctrl,
+                                  keyboardType: numberKeyboard(signed: true),
+                                  inputFormatters: isoExpressionInputFormatters(),
+                                  textInputAction:
+                                      i == widget.segments.length - 1
+                                          ? TextInputAction.done
+                                          : TextInputAction.next,
+                                  decoration: InputDecoration(
+                                    isDense: true,
+                                    helperText: helper,
+                                    errorText: invalid ? widget.tr('Sprawdź wymiar lub działanie', 'Check the length or calculation') : null,
+                                    errorMaxLines: 2,
+                                    helperMaxLines: 3,
+                                    hintText: widget.tr('Wymiar ISO (mm)', 'ISO dimension (mm)'),
+                                    suffixText: 'mm',
+                                    suffixIcon: widget.endsFor(seg) == null ? null : IconButton(
+                                      key: ValueKey('iso-scan-run-${i + 1}'),
+                                      tooltip: widget.tr('Wstaw wymiar ze skanu', 'Use scanned length'),
+                                      onPressed: () => _useScan(i, seg, ctrl),
+                                      icon: const Icon(Icons.document_scanner_outlined, size: 21),
+                                    ),
+                                    border: const OutlineInputBorder(),
+                                  ),
+                                );
+                              },
                             ),
                           ),
                         ],
@@ -11550,7 +12508,7 @@ class _DimensionsSheetState extends State<_DimensionsSheet> {
                       Expanded(
                         flex: 2,
                         child: FilledButton.icon(
-                          onPressed: () => Navigator.pop(context, true),
+                          onPressed: _calculate,
                           icon: const Icon(Icons.content_cut),
                           label: Text(widget.tr(
                               'Oblicz cut list', 'Calculate cut list')),

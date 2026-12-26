@@ -257,6 +257,7 @@ bool isSegmentSequenceComplete(List<String> tags) =>
 /// Unknown or legacy codes ('FACE', '') resolve to [fallback] — the default
 /// point for that component type — never to an arbitrary enum value.
 IsoRefPoint isoRefPointFromCode(String code, {required IsoRefPoint fallback}) {
+  if (code == socketAxisRef) return IsoRefPoint.axis;
   for (final p in IsoRefPoint.values) {
     if (p.code == code) return p;
   }
@@ -304,15 +305,21 @@ class _Picked {
   /// saved. With no library record there is nothing to recompute it from.
   final List<(IsoFitting, List<String>)> connections;
   IsoFitting? get symbol => connections.singleOrNull?.$1;
+  final bool socketWeld;
+  String get savedRef => socketWeld && refPoint == IsoRefPoint.axis
+      ? socketAxisRef
+      : refPoint.code;
   final String? storedKind;
   final double? storedOffsetMm;
 
   _Picked({required this.tag, required this.component, required this.refPoint})
       : connections = const [],
+        socketWeld = false,
         storedKind = null,
         storedOffsetMm = null;
 
   _Picked.stored({
+    required this.socketWeld,
     required String kind,
     required double offsetMm,
     required this.refPoint,
@@ -344,6 +351,12 @@ class _Picked {
     if (tag == 'PIPE')     return ctx.tr(pl: 'Rura',     en: 'Pipe');
     if (isStored) {
       final name = IsoFitting.labels[symbol?.tool];
+      if (socketWeld) {
+        final part = name == null
+            ? ctx.tr(pl: 'Kształtka', en: 'Fitting')
+            : ctx.tr(pl: name.$2, en: name.$3);
+        return '$part SW';
+      }
       if (name != null) return ctx.tr(pl: name.$2, en: name.$3);
       return isAxial
           ? ctx.tr(pl: 'Kształtka (skan)', en: 'Fitting (scan)')
@@ -424,7 +437,12 @@ class _SegmentBuilderScreenState extends State<SegmentBuilderScreen> {
   bool get _isEditing => widget.existing != null;
 
   /// Welds on the current START/END pair — valid only while [readyForIso].
-  int get _welds => builderWeldCount(_startPicked!.tag, _endPicked!.tag);
+  int get _welds => PrefabEngine.rootGapCount(
+        startKind: _startPicked!.kindCode,
+        endKind: _endPicked!.kindCode,
+        startRef: _startPicked!.savedRef,
+        endRef: _endPicked!.savedRef,
+      );
 
   final _isoController = TextEditingController();
 
@@ -638,6 +656,7 @@ class _SegmentBuilderScreenState extends State<SegmentBuilderScreen> {
             tag: kOpenEndTag, component: null, refPoint: IsoRefPoint.open);
       }
       return _Picked.stored(
+        socketWeld: kind == 'axial' && refCode == socketAxisRef,
         kind: kind,
         offsetMm: valueMm,
         refPoint: stored,
@@ -1008,7 +1027,7 @@ class _SegmentBuilderScreenState extends State<SegmentBuilderScreen> {
     final result = <String, dynamic>{
       'startKind': _startPicked!.kindCode, 'endKind': _endPicked!.kindCode,
       'startValue': _startPicked!.offsetMm, 'endValue': _endPicked!.offsetMm,
-      'isoRef': '${_startPicked!.refPoint.code}|${_endPicked!.refPoint.code}',
+      'isoRef': '${_startPicked!.savedRef}|${_endPicked!.savedRef}',
       'isoExpr': _isoController.text.trim(), 'isoMm': _isoMm, 'cutMm': _cutMm,
       'startLibraryId': _startPicked!.component?.id,
       'endLibraryId': _endPicked!.component?.id,
@@ -1042,7 +1061,7 @@ class _SegmentBuilderScreenState extends State<SegmentBuilderScreen> {
   // ── BUILD ──────────────────────────────────────────────────────────────
   @override
   Widget build(BuildContext context) {
-    final canSave = !_saving && (_cutMm != null && _cutMm! > 0);
+    final canSave = !_saving && (_cutMm?.isFinite ?? false) && _cutMm! > 0;
 
     return PopScope(
       canPop: !_saving && !_isDirty,
@@ -1102,6 +1121,11 @@ class _SegmentBuilderScreenState extends State<SegmentBuilderScreen> {
               child: ListTile(
                 dense: true,
                 leading: const Icon(Icons.info_outline, size: 18),
+                subtitle: (_startPicked?.socketWeld == true || _endPicked?.socketWeld == true)
+                    ? Text(_tr(
+                        'Luz w gnieździe SW jest już w odjęciu od osi. Nie odejmujemy tu szczeliny projektu.',
+                        'The SW offset already includes socket clearance. No extra project gap applies at that end.'))
+                    : null,
                 title: Text('Ø${decimalDisplayText(widget.currentDiameter)}  ·  t ${decimalDisplayText(widget.wallThickness)} mm  ·  ${_tr('szczelina', 'gap')} ${decimalDisplayText(widget.gapMm)} mm'),
               ),
             ),

@@ -5,6 +5,7 @@ import '../services/cut_handover.dart';
 import '../widgets/account_session_popup.dart';
 import '../widgets/local_record_scope.dart';
 import '../widgets/workshop_app_bar.dart';
+import '../widgets/scan_import_notice.dart';
 import '../widgets/workspace_body.dart';
 import 'cut_list_summary_screen.dart';
 import 'project_components_screen.dart';
@@ -151,6 +152,10 @@ class _ReviewState extends State<_Review> {
                                 style: text.titleMedium
                                     ?.copyWith(fontWeight: FontWeight.w700)),
                             const SizedBox(height: 4),
+                            if (project.scanOmissions case final skipped?) ...[
+                              ScanImportNotice(omissions: skipped),
+                              const SizedBox(height: 8),
+                            ],
                             Text(CutHandover.notice(en),
                                 style: text.bodyMedium
                                     ?.copyWith(color: scheme.onSurfaceVariant)),

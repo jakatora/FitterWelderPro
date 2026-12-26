@@ -66,6 +66,7 @@ library;
 
 import 'dart:convert';
 import 'package:crypto/crypto.dart';
+import 'package:sqflite/sqflite.dart' show Transaction;
 import '../domain/quotes/weld_quote.dart';
 
 import '../database/component_library_dao.dart';
@@ -443,9 +444,21 @@ bool cutProjectIsStainless(Project p) =>
 /// inaczej numer linii; pusta, gdy nic z tego nie ma.
 String cutImportLabel(Project p, {required bool english}) {
   final name = p.name?.trim() ?? '';
-  if (name.isNotEmpty) return name;
   final identity = p.identity;
-  return identity.isoWithRev(english: english) ?? identity.lineNo ?? '';
+  final title = name.isNotEmpty
+      ? name
+      : identity.isoWithRev(english: english) ?? identity.lineNo ?? '';
+  // The estimate and individual items may be opened without the source.
+  // Keep the scope ahead of long names (item labels are capped at 80).
+  final skipped = p.scanOmissions;
+  if (skipped == null) return title;
+  final scope = skipped.total == 0
+      ? (english ? 'Check ISO import' : 'Sprawdź import ISO')
+      : (english ? 'Partial ISO import' : 'Import częściowy ISO');
+  final count = skipped.total == 0
+      ? ''
+      : ' ${skipped.total - skipped.omitted.length}/${skipped.total}';
+  return ['$scope$count', if (title.isNotEmpty) title].join(' · ');
 }
 
 /// Wszystkie projekty CUT (ostatnio zmieniane pierwsze) z odcinkami
@@ -519,6 +532,7 @@ String cutPreviewStamp(CutImportProject data) => jsonEncode([
       data.project.scanRef,
       data.project.printedSheet,
       data.project.sheetEdited,
+      data.project.scanOmissions?.encode(),
     ]);
 
 Future<String?> readCutPreviewStamp(String id) async =>
@@ -533,28 +547,9 @@ Future<Map<String, String>> _readCutStamps(
   return db.transaction((txn) async {
     final revisions = <String, String>{};
     for (final id in ids) {
-      owner.requireCurrent();
-      final rows = await txn.query('projects',
-          where: 'owner_scope = ? AND id = ?', whereArgs: [owner.key, id]);
-      if (rows.isEmpty) continue;
-      final pipes = await txn.query('segments',
-          where: 'project_id = ?', whereArgs: [id], orderBy: 'seq_no');
-      final library = await txn.rawQuery('''
-SELECT * FROM component_library WHERE owner_scope = ? AND id IN (
-  SELECT start_library_id FROM segments WHERE project_id = ?
-  UNION SELECT end_library_id FROM segments WHERE project_id = ?
-)''', [owner.key, id, id]);
-      owner.requireCurrent();
       try {
-        final data = CutImportProject(
-          project: Project.fromRow(rows.single),
-          segments: pipes.map(Segment.fromRow).toList(),
-          library: {
-            for (final entry in library.map(LibraryComponent.fromRow))
-              entry.id: entry
-          },
-        );
-        revisions[id] = stamp(data);
+        final data = await readCutProjectInTransaction(txn, owner, id);
+        if (data != null) revisions[id] = stamp(data);
       } catch (_) {
         // An unreadable source has no verified revision. Other projects
         // still need to be checked independently.
@@ -563,4 +558,29 @@ SELECT * FROM component_library WHERE owner_scope = ? AND id IN (
     owner.requireCurrent();
     return revisions;
   });
+}
+
+/// Keep the pipe ends and their library definitions in the same snapshot
+/// as the journal rows that will be written for them.
+Future<CutImportProject?> readCutProjectInTransaction(
+    Transaction txn, LocalRecordOwner owner, String id) async {
+  owner.requireCurrent();
+  final rows = await txn.query('projects',
+      where: 'owner_scope = ? AND id = ?', whereArgs: [owner.key, id]);
+  if (rows.isEmpty) return null;
+  final pipes = await txn.query('segments',
+      where: 'project_id = ?', whereArgs: [id], orderBy: 'seq_no');
+  final library = await txn.rawQuery('''
+SELECT * FROM component_library WHERE owner_scope = ? AND id IN (
+  SELECT start_library_id FROM segments WHERE project_id = ?
+  UNION SELECT end_library_id FROM segments WHERE project_id = ?
+)''', [owner.key, id, id]);
+  owner.requireCurrent();
+  return CutImportProject(
+    project: Project.fromRow(rows.single),
+    segments: pipes.map(Segment.fromRow).toList(),
+    library: {
+      for (final entry in library.map(LibraryComponent.fromRow)) entry.id: entry
+    },
+  );
 }

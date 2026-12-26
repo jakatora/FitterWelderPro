@@ -41,6 +41,7 @@ import '../models/prefab/component_behaviour.dart';
 import '../models/prefab/dim_ref.dart';
 import 'component_classification.dart';
 import 'iso_parser.dart';
+import 'iso_dimension_marks.dart';
 import 'iso_scanner_ai.dart';
 import 'scan_bom_category.dart';
 import 'prefab_engine.dart';
@@ -153,6 +154,12 @@ enum ScanIssueCode {
   /// Inputs were complete but the resulting cut is not a positive length.
   cutImpossible,
 
+  /// One reducer cannot be included in the pipe dimensions on both sides.
+  reducerDeductedTwice,
+
+  /// Adjacent dimensions share a witness but both stop short of the body.
+  reducerBodyOmitted,
+
   /// A component is touched by more than two pipe segments (a tee header).
   branchInRoute,
 
@@ -195,8 +202,7 @@ enum ScanIssueCode {
   /// A tee without printed sizes was taken as an equal tee (M = C).
   teeAssumedEqual,
 
-  /// A socket-weld end in a project with a root gap: the gap comes off
-  /// again on top of the 1.6 mm socket clearance already in the take-out.
+  /// A socket take-out replaces the project root gap on this side only.
   socketWeldWithGap,
 
   /// The printed skew length of an offset disagrees with its projections.
@@ -229,6 +235,9 @@ enum ScanIssueCode {
   /// fitter re-enters the dimension from the drawing — the model's own
   /// feet-and-inches conversion is exactly what can go wrong silently.
   dimensionTextMismatch,
+
+  /// Two different readings at the same location on the source photo.
+  printConflict,
 
   /// A flange without a stated type (no `flangeType`, no WN / SO marking)
   /// was proposed as a weld neck (its Y comes off at the gasket face). The
@@ -411,7 +420,11 @@ class ScanEndpoint {
   /// True when the take-out / body length was typed in by the fitter.
   final bool fromFitter;
 
-  /// A saved measurement belongs to a different size or connected port.
+  /// The other run sharing the same symmetric butt-weld elbow, if verified.
+  final String? pairedElbowRun;
+  final bool conflictingMeasurement;
+
+  /// A saved measurement is stale or contradicts another manual reading.
   /// Never substitute the catalog dimension until the fitter decides.
   final bool recheckMeasurement;
 
@@ -423,7 +436,11 @@ class ScanEndpoint {
   /// The generic valve body has a geometry fallback, not an identified type.
   final bool valveTypeUnknown;
 
+  /// Socket elbow or tee with an effective centre-to-pipe-end measurement.
+  final bool socketWeld;
+
   const ScanEndpoint({
+    this.socketWeld = false,
     this.componentId,
     this.rawType,
     this.label,
@@ -440,6 +457,8 @@ class ScanEndpoint {
     this.missingPl,
     this.missingEn,
     this.fromFitter = false,
+    this.pairedElbowRun,
+    this.conflictingMeasurement = false,
     this.recheckMeasurement = false,
     this.flangeTypeAssumed = false,
     this.valveTypeUnknown = false,
@@ -800,7 +819,7 @@ class PlannedSegment {
   /// Whether every column `segments` needs is known.
   bool get isComplete =>
       isoMm != null &&
-      cutMm != null &&
+      cutMm != null && cutMm!.isFinite && cutMm! > 0 &&
       start.isResolved &&
       end.isResolved &&
       diameterMm != null &&
@@ -833,7 +852,7 @@ class PlannedSegment {
       get anchorColumns {
     final confirmed = stops;
     if (confirmed == null || cutMm == null) return null;
-    final a = _resolvedAnchors(this, confirmed);
+    final a = _resolvedAnchors(this, confirmed, isoMm);
     if (a == null) return null;
     return (
       startRef: _storedRefCode(start, a.startStop),
@@ -853,6 +872,7 @@ String _storedRefCode(ScanEndpoint e, SideStop stop) {
     case SideStop.face:
       return 'FACE_NEAR';
     case SideStop.centre:
+      if (e.socketWeld && e.isAxial) return socketAxisRef;
       return e.isAxial ? 'AXIS' : 'CENTER';
     case SideStop.end:
       return 'FACE_FAR';
@@ -1024,6 +1044,9 @@ class ScanPlan {
   /// Runs in the same connected constant-DN section share a local choice.
   final Map<String, int> sizeZones;
 
+  /// Reducers whose two dimensions refer to a single face on the drawing.
+  final Set<String> sharedReducerFaces;
+
   /// Numeric context only, never raw drawing text from the saved edit.
   static ({int? dn, double? od, double? wall})? measuredPipe(
       String? record, String segmentId) {
@@ -1047,6 +1070,7 @@ class ScanPlan {
   const ScanPlan({
     this.fittingSizes = const {},
     this.sizeZones = const {},
+    this.sharedReducerFaces = const {},
     required this.project,
     required this.segments,
     required this.gaps,
@@ -1126,15 +1150,17 @@ ScanPlan planFromScan(
   AiScanResult scan, {
   double? diameterMm,
   double? wallThicknessMm,
-  double gapMm = 0,
+  double? gapMm,
   ScanFitterInput fitter = const ScanFitterInput(),
 }) {
   // The project's root gap per weld, exactly as the segment builder takes it
   // off. A nonsense value (negative, NaN) is not a reason to LENGTHEN a pipe.
-  final gap = (gapMm.isFinite && gapMm > 0) ? gapMm : 0.0;
+  final selectedGap = gapMm ?? scan.localGapMm;
+  final gap = (selectedGap.isFinite && selectedGap > 0) ? selectedGap : 0.0;
   final gaps = <ScanIssue>[];
   final warnings = <ScanIssue>[];
 
+  final printConflicts = scan.printConflicts;
   final pipes = _PipeTable(scan);
   final draft = _inferProject(
     scan, pipes,
@@ -1279,7 +1305,16 @@ ScanPlan planFromScan(
   final originals = {for (final part in sourcePipes) part.id: part};
   final merge = mergeOletHeaders(pipeSegments, components);
   pipeSegments = merge.segments;
-  final assembly = assemblyLinks(components.values);
+  final assembly = assemblyLinks(components.values,
+      pipes: [
+        ...sourcePipes,
+        ...pipeSegments,
+        // A detached end can leave a stale connectedTo entry in both
+        // fittings. It must not reappear as a bolted joint across the tee.
+        if (scan.originalSegments case final original?)
+          for (final s in original)
+            if (!s.auxiliary) s,
+      ]);
 
   final incidentSegs = <String, List<AiSegment>>{};
   for (final s in pipeSegments) {
@@ -1323,8 +1358,24 @@ ScanPlan planFromScan(
   final graphBlocks = <String, ScanIssue>{};
   for (final node in route.branchNodes) {
     final c = components[node];
-    final what = c?.label ?? c?.type ?? node;
+    final tag = c?.label?.trim();
+    final what = isTeeComponent(c) &&
+            (tag == null || tag.isEmpty || tag.toLowerCase() == 'tee' || tag == 'T')
+        ? node
+        : c?.label ?? c?.type ?? node;
     if (isTeeComponent(c) || isOletComponent(c)) {
+      final legs = incidentSegs[node] ?? const <AiSegment>[];
+      if (c != null && conflictingTee(c, legs, roles[node])) {
+        for (final s in legs) {
+          graphBlocks[s.id] = ScanIssue(
+            code: ScanIssueCode.branchAmbiguous, blocking: true,
+            segmentId: s.id, componentId: node,
+            pl: 'Trójnik $what — sprawdź kierunki w 3D. Dwie rury muszą tworzyć przelot, a trzecia odejście pod kątem 90°.',
+            en: 'Tee $what — check directions in 3D. Two legs must run straight through with a 90° branch.',
+          );
+        }
+        continue;
+      }
       warnings.add(ScanIssue(
         code: ScanIssueCode.branchInRoute,
         blocking: false,
@@ -1429,6 +1480,7 @@ ScanPlan planFromScan(
   // A reducer or tee can change even when THIS pipe keeps its own DN.
   // Compare every port by source id, not by the order of the drawing.
   final fittingSizes = <String, String>{};
+  final pairedElbows = <String, (String, String)>{};
   for (final entry in route.incident.entries) {
     final node = entry.key;
     final sorted = [...entry.value]
@@ -1447,6 +1499,36 @@ ScanPlan planFromScan(
     final component = components[node];
     fittingSizes[node] = jsonEncode([node, component?.type,
         component?.valveType, ports]);
+
+    // A standard, equal-size BW elbow has one centre-to-end dimension.
+    // Scope it to the two verified runs of this exact fitting. Never share
+    // across a branch, a size change, an assembly or a custom bend.
+    if (component == null || ports.length != 2 || sorted.length != 2 ||
+        assembly[node]?.isNotEmpty == true ||
+        component.endType?.trim().toUpperCase() != 'BW' ||
+        !const ['elbow90', 'elbow45'].contains(component.type) ||
+        (component.angleDeg != null &&
+            (component.angleDeg! - (component.type == 'elbow90' ? 90 : 45)).abs() > kAngleToleranceDeg) ||
+        RegExp(r'asym|asymetr|unequal|reduc|special|custom|miter|mitre|segment|niesym|nierówn|redu[kc]', caseSensitive: false)
+            .hasMatch(component.label ?? '')) {
+      continue;
+    }
+    final first = pipeSegments[sorted.first], last = pipeSegments[sorted.last];
+    if (first.fromId == first.toId || last.fromId == last.toId ||
+        graphBlocks.containsKey(first.id) || graphBlocks.containsKey(last.id) ||
+        sizes.conflicts.containsKey(first.id) || sizes.conflicts.containsKey(last.id)) {
+      continue;
+    }
+    final dn = sizes.dn[first.id];
+    final (large, small) = scanComponentSizes(component, scan.sizeNotation);
+    final a = dimensions[sorted.first], b = dimensions[sorted.last];
+    if (dn == null || dn <= 0 || dn != sizes.dn[last.id] ||
+        (large != null && large != dn) || (small != null && small != dn) ||
+        (_clean(component.sizeSmall) != null && small == null) ||
+        a.od != b.od || a.wall != b.wall || !_validPipeBore(a.od, a.wall)) {
+      continue;
+    }
+    pairedElbows[node] = (first.id, last.id);
   }
   for (final node in sizes.ambiguousTees) {
     final c = components[node];
@@ -1485,11 +1567,21 @@ ScanPlan planFromScan(
       if (node == null || node.isEmpty) return _EndCtx(dn: dn);
       final tee = sizes.tee[node];
       final key = ScanFitterInput.takeoutKey(node, segmentId);
-      final mm = fitter.takeoutMm[key];
+      final pair = pairedElbows[node];
+      final peer = pair == null ? null : pair.$1 == segmentId ? pair.$2 : pair.$1;
+      final otherKey = peer == null ? null : ScanFitterInput.takeoutKey(node, peer);
+      final own = fitter.takeoutMm[key];
+      final other = otherKey == null ? null : fitter.takeoutMm[otherKey];
+      final mm = own ?? other;
       final measured = fitter.measuredSizes;
+      final conflict = own != null && other != null && own != other;
+      bool stale(String? k) => k != null && fitter.takeoutMm.containsKey(k) &&
+          measured != null && measured[k] != fittingSizes[node];
       return _EndCtx(
-        recheckMeasurement: mm != null && measured != null &&
-            (measured[key] == null || measured[key] != fittingSizes[node]),
+        pairedElbowRun: peer,
+        conflictingMeasurement: conflict,
+        recheckMeasurement: conflict || stale(key) || stale(otherKey) ||
+            (mm != null && (!mm.isFinite || mm <= 0)),
         dn: dn,
         role: roles[node]?[segmentId],
         runDn: tee?.run ?? sizes.reducerLarge[node],
@@ -1500,6 +1592,7 @@ ScanPlan planFromScan(
 
     final start = _endpoint(
       seg.fromId,
+      scan: scan,
       components: components,
       ctx: ctxFor(seg.fromId),
       pipeClass: scan.titleBlock.pipeClass,
@@ -1510,6 +1603,7 @@ ScanPlan planFromScan(
     );
     final end = _endpoint(
       seg.toId,
+      scan: scan,
       components: components,
       ctx: ctxFor(seg.toId),
       pipeClass: scan.titleBlock.pipeClass,
@@ -1518,8 +1612,7 @@ ScanPlan planFromScan(
       assumedLongRadius: assumedLongRadius,
       reducersSeen: reducersSeen,
     );
-    if ((start.takeoutNote ?? '').contains('B16.11') ||
-        (end.takeoutNote ?? '').contains('B16.11')) {
+    if (start.socketWeld || end.socketWeld) {
       socketWeldSeen = true;
     }
 
@@ -1564,6 +1657,17 @@ ScanPlan planFromScan(
     for (final source in sources) {
       final prefix = sourceIds == null ? '' : '${source.id} · ';
       final mm = scanDimensionMm(source);
+      if (source.partialProjections.isNotEmpty && !source.userConfirmed) {
+        final missing = source.partialProjections.entries
+            .where((e) => e.value == null).map((e) => e.key).join(', ');
+        gaps.add(ScanIssue(
+          code: ScanIssueCode.offsetDimensionMismatch,
+          blocking: true,
+          segmentId: segmentId,
+          pl: '${prefix}Brakuje rzutu $missing. Uzupełnij rzuty lub potwierdź wymiar wzdłuż rury.',
+          en: '${prefix}Missing $missing projection. Complete the offset or verify the travel along the pipe.',
+        ));
+      }
       if (source.projections.isNotEmpty) {
         final formula = scanProjectionFormula(source);
         if (formula != null && scanUsesProjection(source)) {
@@ -1574,14 +1678,21 @@ ScanPlan planFromScan(
             en: '${prefix}Offset length from its projections: $formula mm.',
           ));
         } else if (mm != null && scanProjectionMismatch(source)) {
+          final incomplete = scanIncompleteLeg(source);
           final issue = ScanIssue(
             code: ScanIssueCode.offsetDimensionMismatch,
-            blocking: !source.userConfirmed,
+            blocking: !source.userConfirmed ||
+                incomplete ||
+                (formula != null && !scanTravelAligned(source)),
             segmentId: segmentId, dimensionLabel: source.rawDimension,
-            pl: formula == null
+            pl: incomplete
+                ? '${prefix}Jeden rzut nie wyznacza skosu. Sprawdź długość wzdłuż rury i jej kierunek w 3D.'
+                : formula == null
                 ? '${prefix}Niepełne lub sprzeczne rzuty. Sprawdź długość na rysunku.'
                 : '${prefix}Wymiar ${_mmText(mm)} mm nie zgadza się z rzutami ($formula mm). Sprawdź wymiar ISO.',
-            en: formula == null
+            en: incomplete
+                ? '${prefix}One projection cannot define an offset. Check the travel and direction in 3D.'
+                : formula == null
                 ? '${prefix}Invalid projections. Check the length on the drawing.'
                 : '${prefix}The length ${_mmText(mm)} mm disagrees with the projections ($formula mm). Check the ISO dimension.',
           );
@@ -1590,6 +1701,25 @@ ScanPlan planFromScan(
       }
       if (mm == null) continue;
       lengths.add(mm);
+      if (!source.userConfirmed && printConflicts.contains(source.id)) {
+        final shared = scan.sharedPrints.contains(source.id);
+        gaps.add(ScanIssue(
+          code: ScanIssueCode.printConflict,
+          blocking: true,
+          segmentId: segmentId,
+          dimensionLabel: source.rawDimension,
+          pl: scan.isAnglePrint(source.id)
+              ? '${prefix}Możliwy kąt (°). Sprawdź długość z rzutów i wpisz wymiar.'
+              : shared
+              ? '${prefix}Jedna linia dla kilku odcinków. Stuknij ISO ${_mmText(mm)}, sprawdź oba końce i wpisz wymiar.'
+              : '${prefix}Różne odczyty w tym miejscu. Stuknij ISO ${_mmText(mm)}, sprawdź oba końce i potwierdź wymiar.',
+          en: scan.isAnglePrint(source.id)
+              ? '${prefix}Possible angle (°). Check the projections and enter the length.'
+              : shared
+              ? '${prefix}Several runs share one dimension line. Tap ISO ${_mmText(mm)}, check both ends and enter the dimension.'
+              : '${prefix}Conflicting readings here. Tap ISO ${_mmText(mm)}, check both ends and confirm the dimension.',
+        ));
+      }
       if (!scanDimensionMismatch(source)) continue;
       final printed = source.rawDimension!.trim();
       final fromText = _mmFromDrawingText(printed)!;
@@ -1619,16 +1749,22 @@ ScanPlan planFromScan(
         : (isoMm != null ? '${_mmText(isoMm)} mm' : null);
 
     if (isoMm == null) {
+      final angle = sources.any((s) => !s.userConfirmed &&
+          scan.isAnglePrint(s.id) && scanDimensionMm(s) == null);
       gaps.add(ScanIssue(
         code: ScanIssueCode.missingDimension,
         blocking: true,
         segmentId: segmentId,
         dimensionLabel: rawDimension,
-        pl: rawDimension == null
+        pl: angle
+            ? 'Odcinek $segmentId · możliwy kąt (°). Wpisz długość z rysunku.'
+            : rawDimension == null
             ? 'Segment $segmentId nie ma wymiaru — wpisz go z rysunku.'
             : 'Nie udało się odczytać wymiaru "$rawDimension" '
                 '(segment $segmentId) — wpisz go ręcznie.',
-        en: rawDimension == null
+        en: angle
+            ? 'Run $segmentId · possible angle (°). Enter the length from the drawing.'
+            : rawDimension == null
             ? 'Segment $segmentId has no dimension — type it in from the '
                 'drawing.'
             : 'Could not read the dimension "$rawDimension" '
@@ -1650,17 +1786,22 @@ ScanPlan planFromScan(
     if (!seg.userConfirmed &&
         (seg.confidence == AiConfidence.low ||
             seg.confidence == AiConfidence.unknown)) {
+      final local = scan.envelope?['localIso'] == true && isoMm != null;
       final issue = ScanIssue(
         code: ScanIssueCode.lowConfidence,
         blocking: isoMm != null,
         segmentId: segmentId,
         dimensionLabel: dimensionLabel,
-        pl: isoMm != null
+        pl: local
+            ? 'Dotknij wymiaru ISO. Sprawdź oba końce odcinka na rysunku i potwierdź długość.'
+            : isoMm != null
             ? 'Niepewny odczyt wymiaru ${dimensionLabel ?? ""} — sprawdź go '
                 'na rysunku i potwierdź (stuknij wymiar ISO odcinka).'
             : 'Niepewny odczyt wymiaru ${dimensionLabel ?? "(brak)"} — '
                 'sprawdź na rysunku.',
-        en: isoMm != null
+        en: local
+            ? 'Tap the ISO dimension. Check both ends of the pipe on the drawing and confirm the length.'
+            : isoMm != null
             ? 'Low-confidence reading of ${dimensionLabel ?? ""} — check it '
                 'against the drawing and confirm it (tap the segment\'s ISO '
                 'dimension).'
@@ -1784,6 +1925,21 @@ ScanPlan planFromScan(
       }
     }
 
+    // A socket face is not the bottom of the socket. Without a verified
+    // insertion depth a face dimension cannot be treated as a pipe length.
+    final socketFace = (start.socketWeld && _drawingStop(start, seg.refFrom) == SideStop.face) ||
+        (end.socketWeld && _drawingStop(end, seg.refTo) == SideStop.face);
+    // A weakly identified fitting and EOP can describe a terminal elbow
+    // whose centre is the witness point. Guessing "face" drops its take-out.
+    bool uncertainEnd(ScanEndpoint e, String? mark) => e.isAxial &&
+        (mark?.trim().toUpperCase() == 'EOP' ||
+            components[e.componentId]?.confidence == AiConfidence.low);
+    final uncertainAxial = uncertainEnd(start, seg.refFrom) ||
+        uncertainEnd(end, seg.refTo);
+    if (socketFace || uncertainAxial) {
+      stops = null;
+      refSource = ScanRefSource.none;
+    }
     if (stops == null) {
       final notePl = _proposalNote(start, end, proposed, polish: true);
       final noteEn = _proposalNote(start, end, proposed, polish: false);
@@ -1792,10 +1948,18 @@ ScanPlan planFromScan(
         blocking: true,
         segmentId: segmentId,
         dimensionLabel: dimensionLabel,
-        pl: 'Potwierdź, jak zmierzono wymiar ${dimensionLabel ?? ""} '
+        pl: socketFace
+            ? 'Wymiar do czoła gniazda SW wymaga głębokości wsunięcia. Wpisz wymiar do osi kształtki i potwierdź odniesienie.'
+            : uncertainAxial
+                ? 'Potwierdź, jak zmierzono wymiar. Sprawdź, czy linia dochodzi do osi czy do czoła kształtki.'
+                : 'Potwierdź, jak zmierzono wymiar ${dimensionLabel ?? ""} '
             '(propozycja: ${proposed.label(polish: true)}$notePl) — na końcu '
             'segmentu jest element o własnej długości.',
-        en: 'Confirm how ${dimensionLabel ?? "this dimension"} was measured '
+        en: socketFace
+            ? 'A socket face dimension requires the insertion depth. Enter the centreline dimension and confirm its reference.'
+            : uncertainAxial
+                ? 'Check whether the dimension ends at the fitting centreline or face.'
+                : 'Confirm how ${dimensionLabel ?? "this dimension"} was measured '
             '(suggested: ${proposed.label(polish: false)}$noteEn) — the '
             'segment ends on a component with a body of its own.',
       ));
@@ -1805,7 +1969,16 @@ ScanPlan planFromScan(
     final graphBlock = graphBlocks[segmentId];
     if (graphBlock != null) gaps.add(graphBlock);
     for (final (label, e) in [('START', start), ('END', end)]) {
-      if (e.recheckMeasurement) {
+      if (e.conflictingMeasurement) {
+        gaps.add(ScanIssue(
+          code: ScanIssueCode.missingTakeout,
+          blocking: true,
+          segmentId: segmentId,
+          componentId: e.componentId,
+          pl: 'Kolano ${e.componentId} ma dwa różne pomiary. Sprawdź wymiar do osi.',
+          en: 'Elbow ${e.componentId} has two different measurements. Check the centre-to-end.',
+        ));
+      } else if (e.recheckMeasurement) {
         final first = label == 'START';
         gaps.add(ScanIssue(
           code: ScanIssueCode.missingTakeout,
@@ -1820,15 +1993,22 @@ ScanPlan planFromScan(
               : 'Check the end measurement for the current pipe size.',
         ));
       } else if (!e.isResolved) {
+        final open = scan.openEndName(e.componentId);
         gaps.add(ScanIssue(
           code: ScanIssueCode.missingTakeout,
           blocking: true,
           segmentId: segmentId,
           componentId: e.componentId,
-          pl: 'Nierozpoznany element na końcu $label segmentu $segmentId — '
-              'wskaż komponent, żeby policzyć długość cięcia.',
-          en: 'Unidentified component on the $label of segment $segmentId — '
-              'pick it so the cut length can be computed.',
+          pl: open != null
+              ? 'Koniec $open — potwierdź otwarty koniec lub wybierz element z rysunku.'
+              : label == 'START'
+              ? 'Sprawdź, co jest na początku rury (${e.componentId}).'
+              : 'Sprawdź, co jest na końcu rury (${e.componentId}).',
+          en: open != null
+              ? 'End $open — confirm an open end or select the fitting shown.'
+              : label == 'START'
+              ? 'Check the start of the pipe (${e.componentId}).'
+              : 'Check the end of the pipe (${e.componentId}).',
         ));
       } else if (dnConflict == null && e.isAxial && e.takeoutMm == null && graphBlock == null) {
         final why = e.missingPl;
@@ -1925,12 +2105,10 @@ ScanPlan planFromScan(
     warnings.add(ScanIssue(
       code: ScanIssueCode.socketWeldWithGap,
       blocking: false,
-      pl: 'Końce SW mają już w take-oucie luz 1,6 mm do dna gniazda, a '
-          'projekt odejmuje jeszcze szczelinę ${_mmText(gap)} mm na spoinę — '
-          'dla samych połączeń SW ustaw szczelinę 0.',
-      en: 'Socket-weld ends already include the 1.6 mm socket clearance, and '
-          'the project also takes off a ${_mmText(gap)} mm root gap per weld '
-          '— set the gap to 0 for socket-weld work.',
+      pl: 'Przy kolanie lub trójniku SW podaj wymiar od osi do końca rury '
+          'łącznie z luzem w gnieździe. Szczeliny projektu nie odejmujemy tam drugi raz.',
+      en: 'For a socket elbow or tee, include the socket clearance in the '
+          'centre-to-pipe-end value. No extra project gap is taken there.',
     ));
   }
 
@@ -1948,12 +2126,127 @@ ScanPlan planFromScan(
     project: draft,
     fittingSizes: fittingSizes,
     sizeZones: sizes.zone,
+    sharedReducerFaces: sharedReducerFacesFor(scan, planned),
     segments: _numberBySpool(planned, scan),
     gaps: gaps,
     warnings: warnings,
     auxiliarySegmentCount: auxiliary.length,
     runCount: network.runCount,
   );
+}
+
+/// A restored draft or a manual change can assign incompatible references
+/// after planning. Use the same evidence in the save gate and the 3D scene.
+List<ScanIssue> reducerReferenceIssues(
+    List<PlannedSegment> segments, Set<String> sharedFaces) {
+  final open = <ScanIssue>[];
+  final bodies = <String, Set<String>>{};
+  final nearFaces = <String, Set<String>>{};
+  for (final pipe in segments) {
+    final stops = pipe.stops;
+    if (stops == null) continue;
+    for (final (endpoint, stop) in [
+      (pipe.start, stops.start),
+      (pipe.end, stops.end)
+    ]) {
+      final id = endpoint.componentId;
+      if (id == null || id.isEmpty || endpoint.tool != 'reducer') continue;
+      if (stop == SideStop.end) {
+        (bodies[id] ??= <String>{}).add(pipe.sourceId);
+      } else if (stop == SideStop.face &&
+          sharedFaces.contains(id)) {
+        (nearFaces[id] ??= <String>{}).add(pipe.sourceId);
+      }
+    }
+  }
+  for (final entry in bodies.entries) {
+    if (entry.value.length < 2) continue;
+    for (final id in entry.value) {
+      open.add(ScanIssue(
+        code: ScanIssueCode.reducerDeductedTwice,
+        blocking: true,
+        segmentId: id,
+        componentId: entry.key,
+        pl: 'Redukcja ${entry.key} jest odjęta dwukrotnie. Sprawdź linie wymiarowe i wybierz bliższe czoło po jednej stronie.',
+        en: 'Reducer ${entry.key} is deducted twice. Check the dimension lines and select the near face on one side.',
+      ));
+    }
+  }
+  for (final entry in nearFaces.entries) {
+    if (entry.value.length != 2) continue;
+    for (final id in entry.value) {
+      open.add(ScanIssue(
+        code: ScanIssueCode.reducerBodyOmitted,
+        blocking: true,
+        segmentId: id,
+        componentId: entry.key,
+        pl: 'Oba wymiary mają wspólny punkt. Wybierz to samo czoło redukcji ${entry.key} na obu odcinkach, aby odjąć jej długość raz.',
+        en: 'Both dimensions share a point. Choose the same face of reducer ${entry.key} on both runs to deduct its length once.',
+      ));
+    }
+  }
+  return open;
+}
+
+/// A reducer may have two independent dimensions to its nearest faces.
+/// Only link them when both original marks form one continuous chain.
+/// Coordinates are evidence of a shared reference, never a length or DN.
+Set<String> sharedReducerFacesFor(
+    AiScanResult scan, List<PlannedSegment> pipes) {
+  final hash = scan.sourceHash;
+  final result = scan.envelope?['result'];
+  if (hash == null ||
+      !RegExp(r'^[0-9a-f]{64}$').hasMatch(hash) ||
+      result is! Map ||
+      result['segments'] is! List) {
+    return const {};
+  }
+  final ports = <String, List<PlannedSegment>>{};
+  for (final pipe in pipes) {
+    for (final end in [pipe.start, pipe.end]) {
+      final id = end.componentId;
+      if (end.tool == 'reducer' && id != null && id.isNotEmpty) {
+        (ports[id] ??= []).add(pipe);
+      }
+    }
+  }
+  if (ports.isEmpty) return const {};
+  final raw = (result['segments'] as List).whereType<Map>();
+  final conflicts = scan.printConflicts;
+  IsoMark? witness(PlannedSegment pipe, String reducer) {
+    final id = pipe.sourceParts.singleOrNull;
+    if (id == null || scan.printUnlocated(id) || conflicts.contains(id)) {
+      return null;
+    }
+    final row = raw.where((e) => e['id'] == id).singleOrNull;
+    final source = scan.segments.where((e) => e.id == id).singleOrNull;
+    if (row == null ||
+        source == null ||
+        source.auxiliary ||
+        source.confidence != AiConfidence.high ||
+        row['confidence'] != 'high' ||
+        row['auxiliary'] == true ||
+        (row['fromId'] != reducer && row['toId'] != reducer) ||
+        scanUsesProjection(source) ||
+        scanDimensionMismatch(source) ||
+        pipe.isoMm == null ||
+        row['dimensionMm'] != pipe.isoMm) {
+      return null;
+    }
+    return readIsoMark(scan.envelope, row);
+  }
+
+  final shared = <String>{};
+  for (final entry in ports.entries) {
+    final pair = entry.value;
+    if (pair.length != 2 || pair.first.sourceId == pair.last.sourceId) continue;
+    final a = witness(pair.first, entry.key);
+    final b = witness(pair.last, entry.key);
+    if (a != null && b != null && shareIsoChainDot(a, b)) {
+      shared.add(entry.key);
+    }
+  }
+  return Set.unmodifiable(shared);
 }
 
 String _mmText(double v) =>
@@ -2006,6 +2299,7 @@ String? scanProjectionFormula(AiSegment part) =>
     scanProjectedMm(part) == null ? null : skewFormula(part.projections);
 
 bool scanProjectionMismatch(AiSegment part) {
+  if (part.partialProjections.isNotEmpty) return !part.userConfirmed;
   if (part.projections.isEmpty) return false;
   final skew = scanProjectedMm(part);
   final mm = scanDimensionMm(part);
@@ -2111,6 +2405,47 @@ String? _spoolOf(AiSegment seg, Map<String, AiComponent> components) {
   return null;
 }
 
+/// The fitter can select just the fourth pipe or enter 4 before 2.
+/// Keep a complete, unambiguous mapping or use the legacy numbering.
+/// This only names pieces. It cannot change their route or confirm a cut.
+Map<String, int> _localPhotoNumbers(
+    List<PlannedSegment> planned, AiScanResult scan) {
+  if (scan.envelope?['localIso'] != true ||
+      planned.any((s) => s.sourceParts.singleOrNull != s.sourceId)) {
+    return const {};
+  }
+  return localSheetNumbers(scan, planned.map((s) => s.sourceId).toList());
+}
+
+/// Keep the same pipe numbers in the picker, scanned photo and cut list.
+Map<String, int> localSheetNumbers(AiScanResult scan, List<String> rows) {
+  if (scan.envelope?['localIso'] != true) return const {};
+  final pins = scan.envelope?['localPins'];
+  if (pins is! Map) return const {};
+  final order = pins['photoOrder'], boxes = pins['byId'];
+  if (order is! List || boxes is! Map || order.isEmpty) return const {};
+  final ids = rows.toSet();
+  if (ids.length != rows.length) return const {};
+  final result = <String, int>{};
+  for (final (i, id) in order.indexed) {
+    if (id == null) continue;
+    if (id is! String ||
+        !ids.contains(id) ||
+        !boxes.containsKey(id) ||
+        result.containsKey(id)) {
+      return const {};
+    }
+    result[id] = i + 1;
+  }
+  if (result.isEmpty || result.length != boxes.length) return const {};
+  // Additional manually entered pieces have no position in the photo.
+  var next = order.length;
+  for (final id in rows) {
+    result.putIfAbsent(id, () => ++next);
+  }
+  return result;
+}
+
 /// Orders runs spool by spool (the drawing's spool list first, then first
 /// appearance), keeping the walking order inside each spool, and labels
 /// them `SPOOL/n` — the numbering a fitter finds on the drawing. Without
@@ -2137,21 +2472,25 @@ List<PlannedSegment> _numberBySpool(
     });
     ordered = [for (final e in indexed) e.$2];
   }
+  final photoNumbers = hasSpools
+      ? const <String, int>{}
+      : _localPhotoNumbers(ordered, scan);
   final inSpool = <String, int>{};
   final out = <PlannedSegment>[];
   for (var i = 0; i < ordered.length; i++) {
     final s = ordered[i];
     final spool = s.spoolId;
+    final number = photoNumbers[s.sourceId] ?? i + 1;
     String label;
     if (spool != null) {
       final k = (inSpool[spool] ?? 0) + 1;
       inSpool[spool] = k;
       label = '${display[spool] ?? spool}/$k';
     } else {
-      label = '${i + 1}';
+      label = '$number';
     }
     out.add(s.renumbered(
-      i + 1,
+      number,
       label,
       startsNewRun: i > 0 && ordered[i - 1].runIndex != s.runIndex,
     ));
@@ -2534,7 +2873,7 @@ _Sizes _resolveSizes({
   }
 
   // Disconnected runs can have their own diameters without a reducer
-  // between them. Never use the first run's OD and wall for every DN.
+  // between them. Never use the default OD and wall for every DN.
   if (conflicted.isNotEmpty || zoneDn.values.whereType<int>().toSet().length > 1) {
     out.singleZone = false;
   }
@@ -2566,7 +2905,7 @@ _Sizes _resolveSizes({
   if (out.conflicts.isNotEmpty ||
       (roots.length > 1 && separators == 0 && oletSeparators == 0 &&
           fromFitter.contains(true))) {
-    // The prefilled project size may be the first of several different
+    // The prefilled project size may be one of several different
     // readings. Do not copy it onto a separate pipe with no marks, even
     // after its neighbour has been corrected.
     out.singleZone = false;
@@ -2777,29 +3116,46 @@ double? cutMmForSegment(PlannedSegment segment, DimRef ref) =>
 /// [ScanIssueCode.dimensionReferenceUnknown] gap: the plan itself never cuts
 /// on a reference it cannot derive — a proposal is only preselected.
 ///
-/// The segment's root gap ([PlannedSegment.gapMm]) comes off once per weld
-/// ([PlannedSegment.weldCount]), through the same
+/// The project gap comes off once per butt weld. Socket clearance
+/// is included in the axial take-out. Both paths use the same
 /// [PrefabEngine.anchoredCutMm] the segment builder uses, with the stop of
 /// each side given explicitly (`leftStop` / `rightStop`) so the engine never
 /// has to guess which anchor was measured which way.
-double? cutMmForStops(PlannedSegment segment, ScanStops stops) {
+double? cutMmForStops(PlannedSegment segment, ScanStops stops) =>
+    scanCutCalculation(segment, stops, segment.isoMm)?.cut;
+
+/// Same anchors, rounding and weld count in the live photo editor and CUT.
+({double start, double end, int gaps, double cut})? scanCutCalculation(
+    PlannedSegment segment, ScanStops stops, double? iso) {
+  if (iso == null || !iso.isFinite || iso <= 0) return null;
   if (segment.dnConflict != null || segment.missingRunDn) return null;
+  if ((segment.start.socketWeld && stops.start != SideStop.centre) ||
+      (segment.end.socketWeld && stops.end != SideStop.centre)) {
+    return null;
+  }
   if (!_validPipeBore(segment.diameterMm, segment.wallThicknessMm)) return null;
   if (segment.start.recheckMeasurement || segment.end.recheckMeasurement) {
     return null;
   }
-  final a = _resolvedAnchors(segment, stops);
+  final a = _resolvedAnchors(segment, stops, iso);
   if (a == null) return null;
+  final gaps = PrefabEngine.rootGapCount(
+    startKind: segment.start.kind.code,
+    endKind: segment.end.kind.code,
+    startRef: _storedRefCode(segment.start, a.startStop),
+    endRef: _storedRefCode(segment.end, a.endStop),
+  );
   final cut = PrefabEngine.anchoredCutMm(
-    isoMm: segment.isoMm!,
+    isoMm: iso,
     startStop: a.startStop,
     startOffsetMm: a.startMm,
     endStop: a.endStop,
     endOffsetMm: a.endMm,
     gapMm: segment.gapMm,
-    welds: segment.weldCount,
+    welds: gaps,
   );
-  return cut.isFinite ? cut : null;
+  if (!cut.isFinite) return null;
+  return (start: a.startMm, end: a.endMm, gaps: gaps, cut: cut);
 }
 
 /// Which side of [segment] gets which stop of [ref]'s pair.
@@ -2840,6 +3196,7 @@ ScanStops stopsForDimRef(PlannedSegment segment, DimRef ref) {
 }
 
 List<SideStop> _validStops(ScanEndpoint endpoint) {
+  if (endpoint.socketWeld) return const [SideStop.centre];
   if (endpoint.isAxial) return const [SideStop.centre, SideStop.face];
   if (endpoint.isPhysical) return const [SideStop.face, SideStop.end];
   return const [SideStop.face];
@@ -2849,13 +3206,15 @@ List<SideStop> _validStops(ScanEndpoint endpoint) {
 /// face/end reference alone loses one of the two ways to measure a spool
 /// between bodies. Never offer a centre on a valve as a zero deduction.
 List<ScanStops> referenceOptions(PlannedSegment segment) {
-  if (!segment.start.isPhysical && !segment.end.isPhysical) {
-    return [segment.proposedStops];
-  }
+  // Keep the internal stop of an open end constant. It has no deduction
+  // and changing it would offer two visually identical answers.
+  List<SideStop> choices(ScanEndpoint e, SideStop proposed) =>
+      e.isOpenEnd ? [proposed] : _validStops(e);
   return {
     segment.proposedStops,
-    for (final start in _validStops(segment.start))
-      for (final end in _validStops(segment.end)) ScanStops(start, end),
+    for (final start in choices(segment.start, segment.proposedStops.start))
+      for (final end in choices(segment.end, segment.proposedStops.end))
+        ScanStops(start, end),
   }.toList();
 }
 
@@ -2865,8 +3224,7 @@ List<ScanStops> referenceOptions(PlannedSegment segment) {
 /// Shared by [cutMmForStops] and [PlannedSegment.anchorColumns], so the
 /// saved row describes exactly the arithmetic its cut came from.
 ({SideStop startStop, double startMm, SideStop endStop, double endMm})?
-    _resolvedAnchors(PlannedSegment segment, ScanStops stops) {
-  final iso = segment.isoMm;
+    _resolvedAnchors(PlannedSegment segment, ScanStops stops, double? iso) {
   if (iso == null || !iso.isFinite || iso <= 0) return null;
 
   // A resolved end contributes a genuine number for the stop (0 at a face);
@@ -2959,7 +3317,9 @@ String endpointDeductionText(
     }
     final mm = scanDeductionMm(v);
     final value = t('oś–czoło $mm mm', 'centre–face $mm mm');
-    final note = e.fromFitter
+    final note = e.fromFitter && e.pairedElbowRun != null
+        ? t('pomiar dla obu stron', 'measured for both ports')
+        : e.fromFitter
         ? t('wpisane przez montera', 'entered manually')
         : e.takeoutNote;
     return note == null ? value : '$value · $note';
@@ -2990,6 +3350,66 @@ String endpointDeductionText(
 // ─────────────────────────────────────────────────────────────────────────
 // Geometry checks (offsets, elbow angles, closure)
 // ─────────────────────────────────────────────────────────────────────────
+
+// Shared with the offset editor. Use the same outward vectors and tolerance
+// as the cut gate, including runs read in reverse order.
+({double bend, double expected, bool incomplete})? _elbowConflict(
+  AiComponent c,
+  String node,
+  List<AiSegment> segs,
+) {
+  final type = normaliseScanType(c.type);
+  final double expected;
+  if (c.angleDeg != null && c.angleDeg! > 0 && c.angleDeg! <= 90) {
+    expected = c.angleDeg!;
+  } else if (type == 'elbow90' || type == 'elbow') {
+    expected = 90;
+  } else if (type == 'elbow45') {
+    expected = 45;
+  } else {
+    return null;
+  }
+  final a = outwardAt(segs[0], node);
+  final b = outwardAt(segs[1], node);
+  if (a == null || b == null) return null;
+  // Outward vectors 180° apart = straight through; bend = 180 − angle.
+  final bend = 180 - bendAngleDeg(a, b);
+  final incomplete = segs.any(scanIncompleteLeg);
+  if (!incomplete &&
+      (!bend.isFinite || (bend - expected).abs() <= kAngleToleranceDeg)) {
+    return null;
+  }
+  return (bend: bend, expected: expected, incomplete: incomplete);
+}
+
+/// Preview only. Do not approve a cut or invent an angle for a missing ray.
+Map<String, ({double bend, double expected})> scanOffsetConflicts(
+  AiScanResult scan,
+  AiSegment run,
+  Map<String, double> projections,
+) {
+  if (skewLengthMm(projections) == null) return const {};
+  final updated = run.copyWith(projections: projections);
+  final conflicts = <String, ({double bend, double expected})>{};
+  for (final node in {run.fromId, run.toId}) {
+    if (node == null || node.isEmpty) continue;
+    final elbow = scan.components.where((c) => c.id == node).singleOrNull;
+    if (elbow == null) continue;
+    final peer = scan.segments
+        .where(
+          (s) =>
+              !s.auxiliary &&
+              s.id != run.id &&
+              (s.fromId == node || s.toId == node),
+        )
+        .singleOrNull;
+    if (peer == null || peer.partialProjections.isNotEmpty) continue;
+    final conflict = _elbowConflict(elbow, node, [updated, peer]);
+    if (conflict == null || conflict.incomplete) continue;
+    conflicts[node] = (bend: conflict.bend, expected: conflict.expected);
+  }
+  return conflicts;
+}
 
 /// Checks the drawing against itself in 3D:
 ///
@@ -3048,23 +3468,9 @@ List<ScanIssue> _checkGeometry({
   incident.forEach((node, segs) {
     final c = components[node];
     if (c == null || segs.length != 2) return;
-    final type = normaliseScanType(c.type);
-    final double expected;
-    if (c.angleDeg != null && c.angleDeg! > 0 && c.angleDeg! <= 90) {
-      expected = c.angleDeg!;
-    } else if (type == 'elbow90' || type == 'elbow') {
-      expected = 90;
-    } else if (type == 'elbow45') {
-      expected = 45;
-    } else {
-      return;
-    }
-    final a = outwardAt(segs[0], node);
-    final b = outwardAt(segs[1], node);
-    if (a == null || b == null) return;
-    // Outward vectors 180° apart = straight through; bend = 180 − angle.
-    final bend = 180 - bendAngleDeg(a, b);
-    if (!bend.isFinite || (bend - expected).abs() <= kAngleToleranceDeg) return;
+    final conflict = _elbowConflict(c,node,segs);
+    if (conflict == null) return;
+    final (:bend,:expected,:incomplete) = conflict;
     for (final s in segs) {
       final p = plannedById[s.id];
       final end = p == null
@@ -3076,10 +3482,14 @@ List<ScanIssue> _checkGeometry({
         blocking: true,
         segmentId: s.id,
         componentId: node,
-        pl: 'Kolano ${c.label ?? node}: kierunki odcinków dają łuk '
+        pl: incomplete
+            ? 'Kolano ${c.label ?? node} · jeden rzut nie wystarcza do sprawdzenia kąta. Porównaj oba odcinki z rysunkiem.'
+            : 'Kolano ${c.label ?? node}: kierunki odcinków dają łuk '
             '${bend.toStringAsFixed(1)}°, a kolano ma ${_mmText(expected)}° — '
             'take-out byłby zły. Sprawdź rysunek albo wpisz take-out kolana.',
-        en: 'Elbow ${c.label ?? node}: the run directions bend '
+        en: incomplete
+            ? 'Elbow ${c.label ?? node} · one projection cannot verify the angle. Check both runs on the drawing.'
+            : 'Elbow ${c.label ?? node}: the run directions bend '
             '${bend.toStringAsFixed(1)}° but the elbow is '
             '${_mmText(expected)}° — its take-out would be wrong. Check the '
             'drawing or enter the elbow take-out.',
@@ -3093,7 +3503,7 @@ List<ScanIssue> _checkGeometry({
   final cluster = <String, int>{};
   final placed = <AiSegment>[];
   for (final s in segments) {
-    final v = _displacement(s, plannedById[s.id]);
+    final v = scanRunDisplacement(s, isoMm: plannedById[s.id]?.isoMm);
     if (v != null && s.fromId != null && s.toId != null) placed.add(s);
   }
   var clusters = 0;
@@ -3106,7 +3516,7 @@ List<ScanIssue> _checkGeometry({
     while (todo.isNotEmpty) {
       final node = todo.removeLast();
       for (final s in placed) {
-        final v = _displacement(s, plannedById[s.id])!;
+        final v = scanRunDisplacement(s, isoMm: plannedById[s.id]?.isoMm)!;
         String? other;
         Vec3? at;
         if (s.fromId == node) {
@@ -3193,15 +3603,49 @@ List<ScanIssue> _checkGeometry({
   return out;
 }
 
-/// The run as a displacement between the points it joins: its projections
-/// when printed, else its direction × its dimension.
-Vec3? _displacement(AiSegment s, PlannedSegment? p) {
-  final proj = projectionVector(s.projections);
-  if (proj != null) return proj;
+/// A length correction cannot resolve a missing or contradictory bearing.
+/// Require independent, collinear directions with the same sense of travel.
+bool scanTravelAligned(AiSegment s) {
+  final legs = projectionVector(s.projections);
+  final bearing = directionVector(s.direction);
+  if (legs == null || legs.isAxial || bearing == null) return false;
+  final axis = legs.unit;
+  return axis != null && (axis - bearing).length < 1e-6;
+}
+
+/// A single printed leg may repeat an axial length. It cannot define a
+/// skew, replace a missing dimension or contradict the known bearing.
+/// Confirming both direction and travel in ScanDirections removes the leg
+/// from the reviewed copy, leaving the original evidence intact.
+bool scanIncompleteLeg(AiSegment s) {
+  if (s.projections.length != 1) return false;
+  final leg = projectionVector(s.projections);
+  final mm = scanDimensionMm(s);
+  if (leg == null || mm == null || (leg.length - mm).abs() > .001) return true;
+  final bearing = directionVector(s.direction);
+  return bearing != null && (leg.unit! - bearing).length > 1e-6;
+}
+
+/// Shared by the closure check and preview. Preserve the printed projections
+/// for comparison, even when the fitter explicitly confirms a different
+/// travel on the same axis. Do not rescale an unconfirmed OCR result.
+Vec3? scanRunDisplacement(AiSegment s, {double? isoMm}) {
+  if (scanIncompleteLeg(s)) return null;
+  if (s.partialProjections.isNotEmpty && !s.userConfirmed) return null;
+  final legs = projectionVector(s.projections);
+  final length = isoMm ?? scanDimensionMm(s);
+  if (legs != null) {
+    if (!s.userConfirmed || length == null || length != s.dimensionMm ||
+        !length.isFinite || length <= 0 || !scanTravelAligned(s)) {
+      return legs;
+    }
+    return legs.unit! * length;
+  }
   final dir = directionVector(s.direction);
-  final len = p?.isoMm ?? s.dimensionMm;
-  if (dir == null || len == null) return null;
-  return dir * len;
+  if (dir == null || length == null || !length.isFinite || length <= 0) {
+    return null;
+  }
+  return dir * length;
 }
 
 String _projText(Map<String, double> projections) => projections.entries
@@ -3339,7 +3783,12 @@ class _EndCtx {
 
   final bool recheckMeasurement;
 
+  final String? pairedElbowRun;
+  final bool conflictingMeasurement;
+
   const _EndCtx({
+    this.pairedElbowRun,
+    this.conflictingMeasurement = false,
     this.recheckMeasurement = false,
     this.dn,
     this.role,
@@ -3351,6 +3800,7 @@ class _EndCtx {
 
 ScanEndpoint _endpoint(
   String? componentId, {
+  required AiScanResult scan,
   required Map<String, AiComponent> components,
   required _EndCtx ctx,
   required String? pipeClass,
@@ -3365,14 +3815,19 @@ ScanEndpoint _endpoint(
 
   final component = components[componentId];
   if (component == null) {
+    final openName = scan.openEndName(componentId);
     warnings.add(ScanIssue(
       code: ScanIssueCode.unresolvedComponentRef,
       blocking: false,
       segmentId: segmentId,
       componentId: componentId,
-      pl: 'Segment $segmentId wskazuje na komponent "$componentId", którego '
+      pl: openName != null
+          ? 'Sprawdź na rysunku, czy koniec $openName jest otwarty.'
+          : 'Segment $segmentId wskazuje na komponent "$componentId", którego '
           'nie ma na liście — przerwana trasa.',
-      en: 'Segment $segmentId points at component "$componentId", which is '
+      en: openName != null
+          ? 'Check the drawing to see if end $openName is open.'
+          : 'Segment $segmentId points at component "$componentId", which is '
           'not in the scan — broken route.',
     ));
     return ScanEndpoint(
@@ -3552,10 +4007,15 @@ ScanEndpoint _endpoint(
     bodyNote: behaviour.hasPhysicalBody ? body?.note : null,
     proposedStop: proposedStop,
     role: ctx.role,
+    socketWeld: kind == ScanEndKind.axial &&
+        (tool == 'elbow90' || tool == 'elbow45' || tool == 'tee') &&
+        _endTypeOf(component) == 'SW',
     missingPl: missingPl,
     missingEn: missingEn,
     fromFitter: fromFitter,
     recheckMeasurement: ctx.recheckMeasurement,
+    pairedElbowRun: ctx.pairedElbowRun,
+    conflictingMeasurement: ctx.conflictingMeasurement,
     valveTypeUnknown: !subtypeKnown,
     flangeTypeAssumed: tool == 'flange' &&
         proposedStop == SideStop.end &&
@@ -3595,8 +4055,8 @@ class _AxialTakeout {
 /// End connection of a fitting: `BW`, `SW`, `THD` or `FL` — printed, else
 /// from its marking.
 String _endTypeOf(AiComponent c) {
-  final e = c.endType?.toUpperCase();
-  if (e != null) {
+  final e = c.endType?.trim().toUpperCase();
+  if (e != null && e.isNotEmpty) {
     if (e.startsWith('SW') || e.contains('SOCKET')) return 'SW';
     if (e.startsWith('TH') || e == 'NPT' || e.startsWith('SCR')) return 'THD';
     if (e.startsWith('FL')) return 'FL';
@@ -3848,7 +4308,15 @@ bool _isClass150(String? pipeClass) {
   if (RegExp(r'(?<!\d)(300|400|600|900|1500|2500)(?!\d)').hasMatch(t)) {
     return false;
   }
-  return RegExp(r'(?<!\d)150(?!\d)').hasMatch(t);
+  // A nominal size, a metric pressure or a line identifier containing
+  // "150" is not evidence for the Class 150 take-out tables.
+  if (RegExp(r'\bPN[ .-]*\d|\b150\s*(?:BAR|PSI|KPA|MPA)\b').hasMatch(t)) {
+    return false;
+  }
+  return t.trim() == '150' ||
+      RegExp(r'(?:\b(?:CL(?:ASS)?|ANSI|ASME)[ .:-]*|#\s*)150(?![\d.])')
+          .hasMatch(t) ||
+      RegExp(r'(?<![A-Z0-9.])150\s*(?:#|LBS?\b)').hasMatch(t);
 }
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -3978,12 +4446,16 @@ class _PipeTable {
   int? get mainDn {
     final header = headingDn;
     if (header != null) return header;
+    // The scanner can return a branch or the small end of a reducer
+    // first. Use the largest marked pipe as the project default only.
+    // Individual runs still resolve their own DN, schedule and wall.
+    int? largest;
     for (final run in scan.segments) {
       if (run.auxiliary) continue;
       final dn = _printedDn(run, scan.sizeNotation);
-      if (dn != null) return dn;
+      if (dn != null && (largest == null || dn > largest)) largest = dn;
     }
-    return onlyPipeDn;
+    return largest ?? onlyPipeDn;
   }
 
   int? get onlyPipeDn => _unknownSize ? null : _byDn.keys.singleOrNull;

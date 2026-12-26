@@ -667,6 +667,16 @@ class _RoundState extends State<_RoundCard> with _GameSession {
                                       style: TextStyle(
                                           color: colors.onSecondaryContainer,
                                           fontWeight: FontWeight.w700)),
+                                  const SizedBox(height: 8),
+                                  Text(
+                                    switch (r.points) {
+                                      20 => tr(pl: 'Dokładne trafienie', en: 'Exact match'),
+                                      10 => tr(pl: 'Różnica do 5% włącznie', en: 'Within 5%'),
+                                      5 => tr(pl: 'Różnica powyżej 5% do 10%', en: 'More than 5% and up to 10% off'),
+                                      _ => tr(pl: 'Różnica powyżej 10%', en: 'More than 10% off'),
+                                    },
+                                    style: theme.textTheme.bodyMedium?.copyWith(color: colors.onSecondaryContainer),
+                                  ),
                                 ]))),
                   const SizedBox(height: 8),
                   Text(

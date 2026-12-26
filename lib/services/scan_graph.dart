@@ -117,6 +117,25 @@ Map<String, PortRole>? portRoles(AiComponent c, List<AiSegment> incident,
   };
 }
 
+/// A complete ordinary tee must have two opposite ports and one
+/// perpendicular branch. Missing directions provide no contradiction.
+bool conflictingTee(AiComponent c, List<AiSegment> incident, Map<String, PortRole>? roles) {
+  if (!isTeeComponent(c) || normaliseScanType(c.type) == 'cross' ||
+      incident.length != 3 || (c.angleDeg != null && c.angleDeg != 90)) {
+    return false;
+  }
+  final vectors = {for (final s in incident) s.id: outwardAt(s, c.id)};
+  if (vectors.length != 3 || vectors.values.any((v) => v == null)) return false;
+  final runs = <Vec3>[], branches = <Vec3>[];
+  for (final e in vectors.entries) {
+    if (roles?[e.key] == PortRole.run) runs.add(e.value!);
+    if (roles?[e.key] == PortRole.branch) branches.add(e.value!);
+  }
+  return runs.length != 2 || branches.length != 1 ||
+      runs.first.dot(runs.last) > -.999 ||
+      runs.any((v) => v.dot(branches.single).abs() > .035);
+}
+
 /// Result of [mergeOletHeaders].
 class OletMergeResult {
   /// The segments to plan: header halves on an olet replaced by one merged
@@ -265,6 +284,52 @@ class RouteOrder {
       this.order, this.runOf, this.runCount, this.branchNodes, this.incident);
 }
 
+/// When both ends of a simple chain are drawn inwards (or both
+/// outwards), use a stable reading start, never an inferred flow.
+/// Keep the original order of legacy scans and independent runs.
+String? tiedScanStart(List<AiSegment> segments) {
+  if (segments.length < 2) return null;
+  final ports = <String, List<AiSegment>>{};
+  final ids = <String>{};
+  for (final s in segments) {
+    if (segmentVector(s)?.unit == null || s.id.isEmpty || !ids.add(s.id)) {
+      return null;
+    }
+    for (final id in [s.fromId, s.toId]) {
+      if (id == null || id.isEmpty) continue;
+      final touching = ports.putIfAbsent(id, () => [])..add(s);
+      if (touching.length > 2) return null;
+    }
+  }
+  bool free(String? id) => id == null || id.isEmpty || ports[id]?.length == 1;
+  final ends = <AiSegment>[];
+  for (final s in segments) {
+    if (free(s.fromId) && free(s.toId)) return null;
+    if (free(s.fromId) || free(s.toId)) ends.add(s);
+  }
+  if (ends.length != 2 || free(ends.first.fromId) != free(ends.last.fromId)) {
+    return null;
+  }
+  // Two free ends do not exclude an independent closed loop.
+  final stack = [ends.first];
+  while (stack.isNotEmpty) {
+    final s = stack.removeLast();
+    if (!ids.remove(s.id)) continue;
+    for (final id in [s.fromId, s.toId]) {
+      if (!free(id)) stack.addAll(ports[id]!);
+    }
+  }
+  if (ids.isNotEmpty) return null;
+  final a = ends.first.id, b = ends.last.id;
+  final digits = RegExp(r'[0-9]+$');
+  final x = digits.firstMatch(a), y = digits.firstMatch(b);
+  if (x != null && y != null && a.substring(0, x.start) == b.substring(0, y.start)) {
+    final ax = int.tryParse(x[0]!), by = int.tryParse(y[0]!);
+    if (ax != null && by != null && ax != by) return ax < by ? a : b;
+  }
+  return a.compareTo(b) < 0 ? a : b;
+}
+
 /// Threads the graph into a walking order: depth-first from a free end, at a
 /// tee the straight-through run before the branch, across a bolted joint
 /// ([assembly]: node → nodes bolted to it) as if a pipe were there.
@@ -312,8 +377,20 @@ RouteOrder orderRouteGraph(
   }
 
   bool isFreeEnd(String? id) => id == null || id.isEmpty || degree(id) <= 1;
-  bool hasFreeEnd(int i) =>
-      isFreeEnd(segments[i].fromId) || isFreeEnd(segments[i].toId);
+
+  // Use the same entry convention as the 3D walk. Legacy revisions
+  // without direction data retain the original free-end order.
+  final directed = segments.every((s) => segmentVector(s)?.unit != null);
+  int entryPriority(AiSegment s) {
+    final from = isFreeEnd(s.fromId);
+    if (!from && !isFreeEnd(s.toId)) return 3;
+    if (!directed) return 1;
+    if (roles[s.fromId]?[s.id] == PortRole.branch ||
+        roles[s.toId]?[s.id] == PortRole.branch) {
+      return 2;
+    }
+    return from ? 0 : 1;
+  }
 
   final visited = List<bool>.filled(segments.length, false);
   final order = <int>[];
@@ -347,10 +424,12 @@ RouteOrder orderRouteGraph(
     }
   }
 
-  for (var pass = 0; pass < 2; pass++) {
+  final priorities = segments.map(entryPriority).toList(growable: false);
+  final start = directed && assembly.isEmpty ? tiedScanStart(segments) : null;
+  if (start != null) visit(segments.indexWhere((s) => s.id == start), null, runs++);
+  for (var pass = 0; pass <= 3; pass++) {
     for (var i = 0; i < segments.length; i++) {
-      if (visited[i]) continue;
-      if (pass == 0 && !hasFreeEnd(i)) continue;
+      if (visited[i] || priorities[i] != pass) continue;
       visit(i, null, runs);
       runs++;
     }
@@ -360,12 +439,25 @@ RouteOrder orderRouteGraph(
 }
 
 /// Symmetric bolted-joint map from every component's `connectedTo`.
-Map<String, Set<String>> assemblyLinks(Iterable<AiComponent> components) {
+Map<String, Set<String>> assemblyLinks(Iterable<AiComponent> components,
+    {Iterable<AiSegment> pipes = const []}) {
   final out = <String, Set<String>>{};
+  // Some readers repeat a run's ID or the fitting across a dimensioned
+  // pipe in connectedTo. Neither represents a direct bolted joint. In
+  // particular, joining all ports here erases a tee's size transition.
+  final known = {for (final c in components) c.id};
+  final runs = {for (final p in pipes) p.id};
+  final separated = <(String?, String?)>{
+    for (final p in pipes) ...[(p.fromId, p.toId), (p.toId, p.fromId)],
+  };
   for (final c in components) {
     if (c.id.isEmpty) continue;
     for (final other in c.connectedTo) {
-      if (other.isEmpty || other == c.id) continue;
+      if (other.isEmpty || other == c.id || !known.contains(other) ||
+          runs.contains(other) || runs.contains(c.id) ||
+          separated.contains((c.id, other))) {
+        continue;
+      }
       (out[c.id] ??= <String>{}).add(other);
       (out[other] ??= <String>{}).add(c.id);
     }

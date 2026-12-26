@@ -80,6 +80,7 @@ import '../screens/account_screen.dart';
 import '../screens/projects_screen.dart';
 import '../screens/quick_converter_screen.dart';
 import '../screens/rolling_offset_screen.dart';
+import '../screens/layout_calculators_screen.dart';
 import '../screens/saddle_cut_screen.dart';
 import '../screens/saddle_template_screen.dart';
 import '../screens/sanitary_tube_screen.dart';
@@ -733,6 +734,19 @@ final List<ToolSpec> kToolRegistry = [
       'two elbows','route', 'run', 'segment', 'elbow', 'layout', 'length'],
   ),
   ToolSpec(
+    id: 'layout_triangle',
+    group: ToolGroup.routeSlope,
+    titlePl: 'Trójkąt monterski',
+    titleEn: 'Right triangle',
+    subtitlePl: 'Rzut, wznios, przekątna i kąt trasy',
+    subtitleEn: 'Run, rise, diagonal and angle',
+    icon: Icons.square_foot,
+    color: const Color(0xFF08776C),
+    builder: (_) => const LayoutTriangleScreen(),
+    keywordsPl: const ['pitagoras', 'trygonometria', 'przeciwprostokątna', 'skos', 'trójkąt prostokątny'],
+    keywordsEn: const ['pythagoras', 'hypotenuse', 'trigonometry', 'right angle'],
+  ),
+  ToolSpec(
     id: 'rolling_offset',
     group: ToolGroup.routeSlope,
     titlePl: 'Odsadzka przestrzenna',
@@ -1087,6 +1101,19 @@ final List<ToolSpec> kToolRegistry = [
       'support'
     ],
     keywordsEn: const ['support', 'hanger', 'spacing', 'span'],
+  ),
+  ToolSpec(
+    id: 'flange_layout',
+    group: ToolGroup.supportsFlanges,
+    titlePl: 'Rozstaw otworów kołnierza',
+    titleEn: 'Flange hole spacing',
+    subtitlePl: 'PCD i ustawienie na dwa otwory',
+    subtitleEn: 'Bolt circle and two-hole alignment',
+    icon: Icons.radio_button_checked,
+    color: const Color(0xFF08776C),
+    builder: (_) => const FlangeLayoutScreen(),
+    keywordsPl: const ['średnica podziałowa', 'cięciwa', 'otwory', 'rozstaw śrub', 'kołnierz', 'dwa otwory'],
+    keywordsEn: const ['bolt circle', 'chord', 'flange rotation', 'two hole', '2 hole', 'bolt pitch'],
   ),
   ToolSpec(
     id: 'bolt_torque',

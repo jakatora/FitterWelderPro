@@ -302,6 +302,59 @@ class IsoScanDao {
     return null;
   }
 
+  // The ink is disposable and excluded from projectRef, cut drafts and
+  // backup. Bind each read/write to the owner, original response and photo.
+  static const _samePhoto =
+      'id = ? AND created_at = ? AND envelope_json = ? AND image_path = ?';
+  List<Object?> _inkArgs(LocalRecordOwner owner, IsoScanRecord r) =>
+      [owner.key, r.id, r.createdAt, r.envelopeJson, r.imagePath];
+
+  Future<String?> readInk(IsoScanRecord record) =>
+      _photoData(record, 'local_ink');
+
+  Future<String?> readPins(IsoScanRecord record) =>
+      _photoData(record, 'photo_pins');
+
+  Future<String?> _photoData(IsoScanRecord record, String column) async {
+    if (record.imagePath == null) return null;
+    final (owner, db) = await _owned.ownerAndDb();
+    final rows = await db.query(table, columns: [column],
+        where: _owned.where(_samePhoto), whereArgs: _inkArgs(owner, record));
+    owner.requireCurrent();
+    final data = rows.singleOrNull?[column];
+    return data is String ? data : null;
+  }
+
+  // A stale viewer must not undo changes made in another window.
+  Future<bool> savePins(IsoScanRecord record, String? before, String? next) async {
+    if (record.imagePath == null || (next?.length ?? 0) > 32768) return false;
+    final (owner, db) = await _owned.ownerAndDb();
+    return db.transaction((txn) async {
+      owner.requireCurrent();
+      final count = await txn.update(table, {'photo_pins': next},
+          where: _owned.where(before == null
+              ? '$_samePhoto AND photo_pins IS NULL'
+              : '$_samePhoto AND photo_pins = ?'),
+          whereArgs: [..._inkArgs(owner, record), if (before != null) before]);
+      owner.requireCurrent();
+      return count == 1;
+    });
+  }
+
+  Future<bool> writeInk(IsoScanRecord record, String ink) async {
+    if (record.imagePath == null || ink.isEmpty || ink.length > 128 * 1024) {
+      return false;
+    }
+    final (owner, db) = await _owned.ownerAndDb();
+    return db.transaction((txn) async {
+      owner.requireCurrent();
+      final count = await txn.update(table, {'local_ink': ink},
+          where: _owned.where(_samePhoto), whereArgs: _inkArgs(owner, record));
+      owner.requireCurrent();
+      return count == 1;
+    });
+  }
+
   Future<ScanCutDraft> readCuts(String ref) async {
     final (owner, db) = await _owned.ownerAndDb();
     return ScanCutDraft._read(db, owner, ref);
@@ -343,10 +396,21 @@ class IsoScanDao {
     });
   }
 
-  Future<void> insert(IsoScanRecord r) async {
+  /// A local route made from a stored reading may reuse the same photo,
+  /// but never its review, pins or weld numbers. Verify the source and
+  /// retention boundary in the same transaction as the insert.
+  Future<void> insert(IsoScanRecord r, {IsoScanRecord? fromPhoto}) async {
     final (owner, db) = await _owned.ownerAndDb();
     final stale = await db.transaction((txn) async {
       owner.requireCurrent();
+      if (fromPhoto != null) {
+        final source = await txn.query(table, columns: ['id'],
+            where: _owned.where(_samePhoto), whereArgs: _inkArgs(owner, fromPhoto));
+        if (source.length != 1 || fromPhoto.id == r.id || r.imagePath == null ||
+            r.imagePath != fromPhoto.imagePath) {
+          throw const ScanCutsChanged();
+        }
+      }
       await _owned.refuseForeign(txn, r.id, owner);
       await txn.insert(table, _owned.owned(r.toRow(), owner));
       final stale = await txn.query(
@@ -358,6 +422,9 @@ class IsoScanDao {
         offset: keep,
         limit: -1,
       );
+      if (fromPhoto != null && stale.any((s) => s['id'] == fromPhoto.id || s['id'] == r.id)) {
+        throw const ScanCutsChanged();
+      }
       for (final row in stale) {
         await txn.delete(table, where: 'id = ?', whereArgs: [row['id']]);
       }
@@ -392,6 +459,7 @@ class IsoScanDao {
       T Function(Map<String, Object?>, LocalRecordOwner) convert) async {
     final (owner, db) = await _owned.ownerAndDb();
     final rows = await db.query(table,
+        columns: ['id','name','image_path','envelope_json','created_at','cut_review'],
         where: _owned.where(),
         whereArgs: [owner.key],
         orderBy: 'created_at DESC, id DESC',
@@ -505,7 +573,7 @@ class IsoScanDao {
       }
       final previous = expected.imagePath;
       final photoCheck = previous == null ? 'image_path IS NULL' : 'image_path = ?';
-      final changed = await txn.update(table, {'image_path': path},
+      final changed = await txn.update(table, {'image_path': path, 'local_ink': null, 'photo_pins': null},
           where: _owned.where('id = ? AND created_at = ? AND envelope_json = ? AND $photoCheck'),
           whereArgs: [
             owner.key, expected.id, expected.createdAt, expected.envelopeJson,

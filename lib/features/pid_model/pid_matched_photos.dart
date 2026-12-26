@@ -139,7 +139,9 @@ Future<PidPhotoReview> readPidPhotoReview(Uint8List data,PidDrawing sheet,List<P
       }
       // A tag already present elsewhere is ambiguous and cannot be inserted twice.
       if(t.info.tag.isNotEmpty && rows.any((other)=>other.info.kind==t.info.kind && other.info.tag==t.info.tag &&
-          (t.info.kind!=PidKind.nozzle || other.info.to==t.info.to))) continue;
+          (t.info.kind!=PidKind.nozzle || other.info.to==t.info.to))) {
+        continue;
+      }
       crops[rows.length]=photoCropForSymbol(t,detail.width,detail.height);
       rows.add(mapped);
     }
@@ -290,10 +292,12 @@ ListTile(
                                   onPressed:()async{
                                     final choice=await showDialog<Set<PipeTrace>>(context:ctx,builder:(_)=>PidAdditionsMap(
                                       drawing:widget.drawing,parts:newItems,selected:{for(final i in selected)if(i>=before.length)parts[i]}));
-                                    if(choice!=null && ctx.mounted)refresh((){
+                                    if(choice!=null && ctx.mounted) {
+                                      refresh((){
                                       selected.removeWhere((i)=>i>=before.length);
                                       for(final m in available){if(isNew(m)&&choice.contains(parts[m.index]))selected.add(m.index);}
                                     });
+                                    }
                                   })),
                               for(final m in available)if(isNew(m) && !newPipes.contains(m))row(ctx,refresh,m),
                               if(newPipes.isNotEmpty)ExpansionTile(

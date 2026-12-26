@@ -1,7 +1,13 @@
 import '../widgets/account_session_popup.dart';
 import '../widgets/local_record_scope.dart';
 import '../widgets/iso_reference_photo.dart';
+import '../widgets/iso_scan_labels.dart';
 import '../widgets/scan_photo_comparison.dart';
+import '../services/iso_dimension_locations.dart';
+import '../services/iso_read_deadline.dart';
+import '../services/local_iso_dimensions.dart' show localIsoNumber, localIsoPin, localIsoWitness;
+import '../services/scan_outputs.dart' show scanWithSegmentIds;
+import '../services/scan_to_project.dart' show PlannedSegment, localSheetNumbers, planFromScan, scanDimensionMm, scanDimensionMismatch, scanProjectionMismatch, scanUsesProjection;
 import '../widgets/drawing_photo.dart';
 import '../widgets/workshop_app_bar.dart';
 import 'dart:async';
@@ -187,9 +193,19 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
   bool get _needsSave => _lastScan?.envelope != null && _preview != null &&
       _stored?.row.imagePath == null;
   String? _imagePath;
+  final _locations = IsoLocationCache();
+  IsoPhotoIndex? _photoIndex;
+  Map<String, IsoDimensionTrace> _hints = const {};
+  Map<String, IsoOffsetHint> _offsetHints = const {};
   IsoReferencePhoto? _preview;
   void _replacePreview(IsoReferencePhoto? next) {
     final old = _preview;
+    if (!identical(old, next)) {
+      _locations.clear();
+      _photoIndex = null;
+      _hints = const {};
+      _offsetHints = const {};
+    }
     _preview = next;
     if (old != null && !identical(old, next)) unawaited(old.preview.evict());
   }
@@ -202,7 +218,9 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
   final TransformationController _viewer = TransformationController();
 
   bool _aiBusy = false;
+  IsoReadStage? _archiveStage;
   String? _aiStatus; // shown under the image during scan
+  bool _showOriginalDimensions = false;
   AiScanResult? _lastScan; // for title block strip, BOM and weld list views
 
   /// Scans left in today's per-install budget. Null until the first read of
@@ -210,6 +228,33 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
   int? _scansLeft;
 
   String _tr(String pl, String en) => context.tr(pl: pl, en: en);
+
+  String _readingStep(IsoReadStage stage) => switch (stage) {
+    IsoReadStage.lines => _tr('Szukam linii wymiarowych…', 'Finding dimension lines…'),
+    IsoReadStage.page => _tr('Odczytuję liczby…', 'Reading numbers…'),
+    IsoReadStage.turn1 || IsoReadStage.turn2 || IsoReadStage.turn3 ||
+    IsoReadStage.turn4 => _tr(
+      'Sprawdzone obroty zdjęcia · ${stage.index - IsoReadStage.page.index} z 4',
+      'Photo rotations checked · ${stage.index - IsoReadStage.page.index} of 4',
+    ),
+    IsoReadStage.above => _tr('Czytam liczby nad liniami…', 'Reading above the lines…'),
+    IsoReadStage.below => _tr('Czytam liczby pod liniami…', 'Reading below the lines…'),
+    IsoReadStage.left || IsoReadStage.right =>
+      _tr('Sprawdzam ukośne wymiary…', 'Checking diagonal dimensions…'),
+    IsoReadStage.compare => _tr('Dopasowuję wymiary do rur…', 'Matching dimensions to pipes…'),
+  };
+
+  Widget _archiveProgress(IsoReadStage stage) => SafeArea(
+    top: false,
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+      child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+        const SizedBox.square(dimension: 20, child: CircularProgressIndicator(strokeWidth: 2.5)),
+        const SizedBox(width: 14),
+        Flexible(child: Semantics(liveRegion: true, child: Text(_readingStep(stage)))),
+      ]),
+    ),
+  );
 
   @override
   void initState() {
@@ -326,6 +371,7 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
       final row = IsoScanRecord.fromRow({...saved.row.toRow(), 'image_path': copy});
       _stored = (row: row, name: saved.name);
       _imagePath = copy;
+      await _saveInk(row, _photoIndex);
     } catch (e) {
       debugPrint('ISO scanner: keeping the photo failed: ${e.runtimeType}');
       storageFailure();
@@ -352,14 +398,29 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
     } finally {
       if (mounted) setState(() => _restoring = false);
     }
-    if (current() && !_needsSave) await Haptic.saved();
+    if (current() && !_needsSave) {
+      // Removing the warning and restoring the photo actions changes the
+      // content height. Keep the drawing and its zoom controls in view.
+      if (_pageScroll.hasClients) _pageScroll.jumpTo(0);
+      await Haptic.saved();
+    }
   }
 
-  /// Puts a stored reading back on screen — no network, no budget.
+  Future<void> _saveInk(IsoScanRecord row, IsoPhotoIndex? index) async {
+    final ink = index?.freshInk;
+    if (ink == null || !mounted || !widget.session.isCurrent) return;
+    try {
+      await _scans.writeInk(row, ink);
+    } catch (_) {
+      // The response and image are already saved. OCR can run again.
+    }
+  }
+
+  /// Puts a stored reading back on screen without a network request.
   Future<void> _reopenScan(IsoScanRecord r) async {
     if (_aiBusy || _restoring || !widget.session.isCurrent) return;
     final env = r.envelope;
-    late final AiScanResult scan;
+    late AiScanResult scan;
     try {
       if (env == null || env['result'] is! Map) {
         throw const FormatException('Missing stored reading');
@@ -371,22 +432,63 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
     }
     if (_isDirty && !await _confirmDiscard(replacing: true)) return;
     if (!mounted || !widget.session.isCurrent || _aiBusy || _restoring) return;
+    Map<String, IsoDimensionTrace> hints = const {};
+    Map<String, IsoOffsetHint> offsetHints = const {};
+    IsoPhotoIndex? photoIndex;
     final photo = r.imagePath;
     IsoReferencePhoto? preview;
     if (photo != null) {
       setState(() => _restoring = true);
       try {
         preview = await IsoReferencePhoto.read(photo);
+        final reviewed = _readingFor(r)?.reviewed;
+        final recover = needsIsoPrintHints(scan) &&
+            (reviewed == null || reviewed.any((s) => !s.auxiliary &&
+                !s.userConfirmed && scanDimensionMm(s) == null));
+        if (env['isoSourceHash'] != null && mounted && widget.session.isCurrent) {
+          final hash = await preview.fingerprint;
+          String? savedInk, savedPins;
+          if (hash == env['isoSourceHash'] && widget.session.isCurrent) {
+            try {
+              savedInk = await _scans.readInk(r);
+              savedPins = await _scans.readPins(r);
+            } catch (_) {
+              // Missing or unavailable cache must not hide a saved scan.
+            }
+          }
+          if (!mounted || !widget.session.isCurrent) return;
+          scan = await checkIsoPrints(scan, preview.bytes, fingerprint: hash,
+              savedInk: savedInk,
+              onStage: (stage) {
+                if (mounted && widget.session.isCurrent && _restoring) {
+                  setState(() => _archiveStage = stage);
+                }
+              },
+              onIndex: (index) => photoIndex = index,
+              onOffsetsFound: recover ? (found) => offsetHints = found : null,
+              onMissing: recover ? (found) => hints = found : null);
+          photoIndex?.photoPins.restore(savedPins);
+          await _saveInk(r, photoIndex);
+        }
       } catch (_) {
         // Keep the paid reading and offer the existing photo recovery flow.
       } finally {
-        if (mounted) setState(() => _restoring = false);
+        if (mounted) {
+          setState(() {
+            _restoring = false;
+            _archiveStage = null;
+          });
+        }
       }
     }
     if (!mounted || !widget.session.isCurrent || _aiBusy) return;
     setState(() {
+      _showOriginalDimensions = false;
       _lastScan = scan;
       _replacePreview(preview);
+      _photoIndex = photoIndex;
+      _hints = hints;
+      _offsetHints = offsetHints;
       if (_pageScroll.hasClients) _pageScroll.jumpTo(0);
       _imagePath = preview != null ? photo : null;
       _aiStatus = null;
@@ -421,9 +523,6 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
         if (_projectName.text.trim() == typed && typed != name) _projectName.text = name;
       });
       await _loadSavedScans();
-      if (mounted && widget.session.isCurrent && _stored?.row.projectRef == record.row.projectRef) {
-        _toast(_tr('Nazwa skanu zapisana.', 'Scan name saved.'));
-      }
     } catch (e) {
       if (mounted && widget.session.isCurrent && _stored?.row.projectRef == record.row.projectRef) {
         _toast(_tr('Nie udało się zapisać nazwy. Spróbuj ponownie.',
@@ -483,7 +582,10 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
         if (!current() || selected == null) return;
         path = selected;
       } else {
-        final result = await FilePicker.platform.pickFiles(type: FileType.image);
+        final result = await FilePicker.platform.pickFiles(
+          type: FileType.image,
+          allowCompression: false,
+        );
         if (!current() || result == null) return;
         path = result.files.single.path ?? (throw const FormatException());
       }
@@ -564,6 +666,9 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
         if (source == DrawingSource.files) {
           final res = await FilePicker.platform.pickFiles(
             type: FileType.image,
+            // Android's default JPEG conversion destroys fine arrowheads
+            // and changes the bytes used to identify an archived drawing.
+            allowCompression: false,
             allowMultiple: false,
           );
           path = res?.files.singleOrNull?.path;
@@ -682,6 +787,198 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
   }
 
   // ── Reading the drawing ───────────────────────────────────────────────
+
+  // A new local route is independent from the AI reading. Returning from
+  // review keeps the original screen, including its scroll position and edits.
+
+  bool get _hasArchivedPhoto =>
+      !_offlineDraft &&
+      _preview != null &&
+      _stored?.row.imagePath != null &&
+      _imagePath == _stored?.row.imagePath &&
+      !_needsSave;
+
+  Widget _photoRouteAction(int runs, int places) {
+    final extra = places > runs;
+    final primary = extra || runs == 0;
+    final label = runs == 0
+        ? _tr('Sprawdź linie na zdjęciu', 'Check lines on the photo')
+        : extra
+        ? _tr('Porównaj z rysunkiem', 'Compare with the drawing')
+        : _tr(
+            'Brakuje rury? Sprawdź zdjęcie',
+            'Missing a pipe? Check the photo',
+          );
+    final detail = extra
+        ? _tr(
+            'Linie wymiarowe na zdjęciu ($places). Sprawdź, które należą do trasy.',
+            'Found $places dimension locations. Check which belong to the route.',
+          )
+        : runs == 0
+        ? _tr(
+            'Wskaż odcinki i sprawdź ich wymiary na tym zdjęciu.',
+            'Select runs and check their dimensions on this photo.',
+          )
+        : null;
+    final action = _restoring || _aiBusy || _choosingPhoto || _renaming
+        ? null
+        : _recoverPhotoRoute;
+    return Padding(
+      padding: const EdgeInsets.only(top: 4, bottom: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (detail != null) ...[
+            Text(detail, style: Theme.of(context).textTheme.bodyMedium),
+            const SizedBox(height: 6),
+          ],
+          if (primary)
+            FilledButton.tonalIcon(
+              key: const Key('iso-recover-photo'),
+              onPressed: action,
+              icon: const Icon(Icons.image_search_outlined),
+              label: Text(label),
+            )
+          else
+            OutlinedButton.icon(
+              key: const Key('iso-recover-photo'),
+              onPressed: action,
+              icon: const Icon(Icons.image_search_outlined),
+              label: Text(label),
+            ),
+          Text(
+            _tr(
+              'Osobny szkic offline. Odczyt AI i poprawki zostają w archiwum.',
+              'Separate offline sketch. Your AI reading and edits stay in the archive.',
+            ),
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _recoverPhotoRoute() async {
+    final source = _stored?.row, photo = _preview, scan = _lastScan;
+    if (!_hasArchivedPhoto ||
+        source == null ||
+        photo == null ||
+        scan == null ||
+        _restoring ||
+        _aiBusy ||
+        _choosingPhoto ||
+        _renaming) {
+      return;
+    }
+    bool current() =>
+        mounted &&
+        widget.session.isCurrent &&
+        source.projectRef == _stored?.row.projectRef &&
+        source.imagePath == _stored?.row.imagePath &&
+        identical(photo, _preview) &&
+        identical(scan, _lastScan) &&
+        ModalRoute.of(context)?.isCurrent == true;
+    if (!current()) return;
+    final navigator = Navigator.of(context);
+    FocusScope.of(context).unfocus();
+    setState(() => _restoring = true);
+    try {
+      if (_savedScans.length >= IsoScanDao.keep &&
+          _savedScans.last.record.id == source.id) {
+        _toast(
+          _tr(
+            'Archiwum jest pełne. Zwolnij miejsce, aby zachować ten odczyt i nowy szkic.',
+            'The archive is full. Free a slot to keep this reading and the new sketch.',
+          ),
+        );
+        return;
+      }
+      final fingerprint = await photo.fingerprint;
+      if (!current()) return;
+      if (scan.sourceHash != null && scan.sourceHash != fingerprint) {
+        _toast(
+          _tr(
+            'Zdjęcie nie pasuje do tego skanu. Wybierz właściwy rysunek.',
+            'This photo does not match the scan. Select the correct drawing.',
+          ),
+        );
+        return;
+      }
+      final page = _photoIndex?.offlinePageFor(fingerprint);
+      final draft = await navigator.push(
+        ownerBoundPageRoute<AiScanResult>(
+          builder: (_) => LocalIsoDimensionsScreen(
+            photo: photo,
+            readPage: page == null ? readOfflineIsoPage : (_, __) async => page,
+          ),
+        ),
+      );
+      if (draft == null || !current() || draft.envelope?['localIso'] != true) {
+        return;
+      }
+      // The file may have been replaced while the user was editing.
+      final archived = await IsoReferencePhoto.read(source.imagePath!);
+      if (!current()) return;
+      if (!archived.sameBytes(photo)) {
+        _toast(
+          _tr(
+            'Zdjęcie zmieniło się. Otwórz skan ponownie.',
+            'The photo has changed. Reopen the scan.',
+          ),
+        );
+        return;
+      }
+      final line = _projectName.text.trim();
+      final name = _lineName(
+        line.isEmpty
+            ? _tr('Szkic ze zdjęcia', 'Sketch from photo')
+            : _tr('$line · szkic', '$line · sketch'),
+      );
+      final copy = IsoScanRecord(
+        id: const Uuid().v4(),
+        name: name,
+        createdAt: DateTime.now().millisecondsSinceEpoch,
+        imagePath: source.imagePath,
+        envelopeJson: jsonEncode(draft.envelope),
+      );
+      await _scans.insert(copy, fromPhoto: source);
+      if (!current()) return;
+      await _loadSavedScans();
+      if (!current()) return;
+      await navigator.push(
+        ownerBoundPageRoute(
+          builder: (_) => ScanReviewScreen(
+            scan: draft,
+            suggestedName: name,
+            imagePath: copy.imagePath,
+            scanRef: copy.projectRef,
+          ),
+        ),
+      );
+      if (mounted && widget.session.isCurrent) await _loadSavedScans();
+    } on ScanCutsChanged {
+      if (current()) {
+        _toast(
+          _tr(
+            'Archiwum zmieniło się. Otwórz skan ponownie.',
+            'The archive has changed. Reopen the scan.',
+          ),
+        );
+      }
+    } catch (e) {
+      if (current()) {
+        _toast(
+          _tr(
+            'Nie udało się otworzyć szkicu. Sprawdź zdjęcie i archiwum.',
+            'Could not open the sketch. Check the photo and archive.',
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _restoring = false);
+    }
+  }
+
   Future<void> _readOffline() async {
     final photo = _preview;
     if (photo == null || _aiBusy || _restoring || _choosingPhoto ||
@@ -793,7 +1090,7 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
 
     try {
       // ~30-60s round trip on Sonnet. Don't block UI; user sees the spinner.
-      final result = await scanIsoSnapshot(photo.bytes, stillCurrent: current);
+      var result = await scanIsoSnapshot(photo.bytes, stillCurrent: current);
       nudge30.cancel();
       nudge60.cancel();
 
@@ -817,7 +1114,25 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
         return;
       }
 
-      _applyAiResult(result);
+      Map<String, IsoDimensionTrace> hints = const {};
+      Map<String, IsoOffsetHint> offsetHints = const {};
+      IsoPhotoIndex? photoIndex;
+      // Bind geometry to the exact approved photo, not to a replaceable path.
+      if (result.envelope != null) {
+        final hash = await photo.fingerprint;
+        if (!current()) return;
+        result.envelope!['isoSourceHash'] = hash;
+        setState(() => _aiStatus = _tr('Porównuję wymiary ze zdjęciem…', 'Checking dimensions against the photo…'));
+        result = await checkIsoPrints(result, photo.bytes, fingerprint: hash,
+            onStage: (stage) {
+              if (current() && _aiBusy) setState(() => _aiStatus = _readingStep(stage));
+            },
+            onIndex: (index) => photoIndex = index,
+            onOffsetsFound: (found) => offsetHints = found,
+            onMissing: (found) => hints = found);
+        if (!current()) return;
+      }
+      _applyAiResult(result, hints: hints, offsetHints: offsetHints, photoIndex: photoIndex);
       // The reading was paid for: keep it (and the photo) on the phone
       // before anything else can throw it away.
       await _persistScan(result, photo);
@@ -833,8 +1148,9 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
         );
       });
 
-      // If there are uncertainties or missing inputs, prompt the user.
-      if (result.needsUserInput.isNotEmpty || result.uncertainty.isNotEmpty) {
+      // Show the dimensions first. All warnings remain available in Scan details.
+      if (result.segments.isEmpty && !_hasArchivedPhoto &&
+          (result.needsUserInput.isNotEmpty || result.uncertainty.isNotEmpty)) {
         await _showAiReview(result);
       }
     } on IsoScannerAiException catch (e) {
@@ -950,7 +1266,7 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
   /// and the list of what was read. The screen itself never turns a
   /// dimension into a cut length — the review screen does, through the one
   /// engine, with the fittings' take-outs and the root gap.
-  void _applyAiResult(AiScanResult result) {
+  void _applyAiResult(AiScanResult result, {IsoPhotoIndex? photoIndex, Map<String, IsoOffsetHint> offsetHints = const {}, Map<String, IsoDimensionTrace> hints = const {}}) {
     // P1-13: AI-returned line numbers occasionally carry embedded CR/LF from
     // multi-line OCR. Strip them and clamp to the same 80-char ceiling the
     // _projectName field enforces so the auto-fill stays within bounds.
@@ -961,6 +1277,9 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
     setState(() {
       _stored = null;
       _lastScan = result;
+      _photoIndex = photoIndex;
+      _hints = hints;
+      _offsetHints = offsetHints;
     });
   }
 
@@ -1209,34 +1528,188 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
     return !_aiBusy && !_restoring && scan != null && !scan.isError && scan.segments.isNotEmpty;
   }
 
-  void _openPreview() {
+  // Photo bookmarks describe the original route only. Keep the existing
+  // review workflow for any dimensions that the fitter has corrected.
+  IsoPhotoPins? _bookmarks(AiSegment part) {
+    final scan = _lastScan;
+    final row = _stored?.row;
+    if (scan == null || row?.imagePath == null || part.userConfirmed) return null;
+    final pins = _photoIndex?.forPhoto(scan.sourceHash)?.photoPins;
+    if (pins == null || !pins.ambiguous(part.id)) return null;
+    return pins.compatibleWith(_readingFor(row)?.reviewed ?? _routeRows) ? pins : null;
+  }
+
+  Future<void> _saveBookmark(IsoPhotoPins pins, String id,
+      IsoDimensionTrace? selected, IsoReferencePhoto photo) async {
+    final row = _stored?.row;
+    if (row == null || row.imagePath == null || _restoring || _aiBusy) return;
+    bool current() => mounted && widget.session.isCurrent &&
+        identical(photo, _preview) && identical(pins, _photoIndex?.photoPins) &&
+        identical(row, _stored?.row);
+    setState(() => _restoring = true);
+    try {
+      final original = await IsoReferencePhoto.read(row.imagePath!);
+      if (!current()) return;
+      final next = pins.change(id, selected);
+      if (!photo.sameBytes(original) || !await _scans.savePins(row, pins.stored, next)) {
+        if (current()) {
+          _toast(_tr('Otwórz skan ponownie. Nie zapisano zmiany.',
+              'Reopen this scan. The change was not saved.'));
+        }
+        return;
+      }
+      if (!current()) return;
+      pins.restore(next);
+    } catch (_) {
+      if (current()) _toast(_tr('Nie zapisano oznaczenia.', 'Marker was not saved.'));
+    } finally {
+      if (mounted) setState(() => _restoring = false);
+    }
+  }
+
+  Future<void> _openPreview({AiSegment? segment, int? number}) async {
     final photo = _preview;
     if (photo == null || !widget.session.isCurrent || _aiBusy || _restoring || _choosingPhoto) return;
     FocusScope.of(context).unfocus();
-    final title = _tr('Podgląd ISO', 'ISO preview');
-    Navigator.of(context).push(ownerBoundPageRoute<void>(
-      builder: (_) => ScanPhotoComparison.photo(image: photo.preview, title: title),
+    final scan = _lastScan;
+    final original = segment == null || scan == null
+        ? null : IsoDimensionTrace.forReading(scan, segment);
+    final matched = segment == null || scan == null || original != null
+        ? null : _photoIndex?.traceFor(scan, segment);
+    final trace = original ?? matched;
+    final manual = segment == null || scan == null || trace != null
+        ? null : IsoUnreadLine.forReading(scan, segment);
+    final pin = segment == null || scan == null ? null :
+        localIsoPin(scan, segment.id, segment.dimensionMm);
+    final expected = pin?.hash ?? scan?.sourceHash;
+    final changed = expected != null && await photo.fingerprint != expected;
+    if (!mounted || !widget.session.isCurrent || !identical(photo, _preview) ||
+        !identical(scan, _lastScan) || ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+    final value = segment == null || scanUsesProjection(segment)
+        ? null : scanDimensionMm(segment);
+    final title = segment == null ? _tr('Podgląd ISO', 'ISO preview')
+        : [
+            _tr('Odcinek $number', 'Run $number'),
+            if (value != null) 'ISO ${localIsoNumber(value)} mm',
+          ].join(' · ');
+    final pins = segment == null || original != null || manual != null || changed || scan == null
+        ? null : _bookmarks(segment);
+    String endpoint(String? id) => _isoEndpoint(id, segment!, scan!.components,
+        scan.openEndName, _tr);
+    (IsoDimensionTrace?,)? choice;
+    final edit = await Navigator.of(context).push(ownerBoundPageRoute<bool>(
+      builder: (ctx) => ScanPhotoComparison.photo(
+          bookmark: pins == null || segment == null ? null : (
+            route: (endpoint(segment.fromId), endpoint(segment.toId)),
+            pinned: pins.chosen(segment.id) != null,
+            options: pins.options(segment.id),
+            select: (trace) {
+              choice = (trace,);
+              Navigator.pop(ctx, false);
+            },
+          ),
+          image: photo.preview, title: title,
+          savedManual: changed ? null : manual,
+          editLine: !changed && (manual != null || segment?.printLink != null && trace != null) &&
+                  _canOpenReview && _stored?.row.imagePath != null
+              ? () => Navigator.pop(ctx, true) : null,
+          sourceChanged: changed,
+          dimensions: [if (!changed && pin != null) pin.box],
+          offlineWitnesses: {
+            if (!changed && pin != null && segment != null && scan != null)
+              if (localIsoWitness(scan, segment.id, pin.mm) case final witness?)
+                pin.box: witness,
+          },
+          lookup: segment == null || changed || pin != null ? null : _locations,
+          verified: changed ? null : _photoIndex?.forPhoto(expected),
+          trace: changed ? null : trace,
+          comparePlaces: !changed && trace == null && value != null && scan != null &&
+              scan.segments.any((other) => !other.auxiliary && other.id != segment?.id &&
+                  scanDimensionMm(other) == value),
+          anchoredOnly: segment != null &&
+              (segment.printLink != null || scan?.printUnlocated(segment.id) == true ||
+                matched != null),
+          allowPlain: _lastScan?.titleBlock.units.trim().toLowerCase()=='mm',
+          targetMm: value,
+        ),
     ));
+    if (choice != null && pins != null && segment != null && mounted &&
+        widget.session.isCurrent && identical(photo, _preview) &&
+        identical(scan, _lastScan) && _canOpenReview && ModalRoute.of(context)?.isCurrent == true) {
+      await _saveBookmark(pins, segment.id, choice!.$1, photo);
+    }
+    if (edit == true && segment != null && mounted && widget.session.isCurrent &&
+        identical(photo, _preview) && identical(scan, _lastScan) && _canOpenReview &&
+        ModalRoute.of(context)?.isCurrent == true) {
+      await _openScanReview(dimension: segment.id);
+    }
   }
 
-  void _open3dPreview() {
+  Future<void> _open3dPreview() async {
     final scan = _lastScan;
     if (scan == null) return;
     Haptic.tap();
-    final scene = buildScanPipeSceneWithCuts(
-      scan,
+    // Replay the saved geometry, but only the review can approve CUT values.
+    final ref = _stored?.row.projectRef;
+    bool current() => mounted && widget.session.isCurrent && identical(_lastScan, scan) &&
+        ref == _stored?.row.projectRef && !_aiBusy && !_restoring &&
+        ModalRoute.of(context)?.isCurrent == true;
+    var geometry = scanWithSegmentIds(scan);
+    List<PlannedSegment>? planned;
+    var useSheetYaw = true;
+    if (ref != null) {
+      try {
+        final draft = await _scans.readCuts(ref);
+        if (!mounted || !current()) return;
+        if (draft.ref != ref) throw const FormatException();
+        if (draft.inputs case final inputs?) {
+          final edits = ScanReviewScreen.decodeDraft(inputs, geometry);
+          final review = edits.rebuild();
+          geometry = review.geometry;
+          planned = review.segments;
+          useSheetYaw = edits.directions.runs.isEmpty;
+        }
+      } catch (_) {
+        if (current()) {
+          _toast(_tr('Nie udało się odczytać poprawek. Otwórz przegląd skanu.',
+              'Could not load changes. Open the scan review.'));
+        }
+        return;
+      }
+    }
+    if (!mounted || !current()) return;
+    final scene = buildScanPipeScene(
+      geometry,
+      plannedSegments: planned ?? planFromScan(geometry).segments,
+      allowedCuts: const <String>{},
+      useSheetYaw: useSheetYaw,
+      english: context.language == AppLanguage.en,
       title: _projectName.text.trim().isEmpty
           ? _tr('Skaner ISO', 'ISO scanner')
           : _projectName.text.trim(),
     );
-    Navigator.of(context).push(MaterialPageRoute<void>(
-      builder: (_) => Iso3dPreviewScreen(scene: scene),
-    ));
+    final edit = await Navigator.of(context).push(
+      ownerBoundPageRoute<({String? reducer, bool directions})>(
+        builder: (ctx) => Iso3dPreviewScreen(scene: scene,
+          onReviewCuts: _canOpenReview
+              ? () => Navigator.pop(ctx, (reducer: null, directions: false)) : null,
+          actionForReducer: (id) => _canOpenReview
+              ? () => Navigator.pop(ctx, (reducer: id, directions: false)) : null,
+          onDirections: _canOpenReview
+              ? () => Navigator.pop(ctx, (reducer: null, directions: true)) : null),
+      ),
+    );
+    if (edit != null && mounted && widget.session.isCurrent &&
+        identical(scan, _lastScan) && _canOpenReview) {
+      await _openScanReview(editDirections: edit.directions, reducer: edit.reducer);
+    }
   }
 
   /// Hands the scan to the review screen — the only place a dimension of
   /// the drawing becomes a cut length (one engine: take-outs, gap, blocks).
-  Future<void> _openScanReview() async {
+  Future<void> _openScanReview({bool editDirections = false, String? reducer, String? dimension}) async {
     final scan = _lastScan;
     if (scan == null) return;
     Haptic.tap();
@@ -1244,7 +1717,8 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
     await Navigator.of(context).push(
       ownerBoundPageRoute(
         builder: (_) => ScanReviewScreen(
-          scan: scan,
+          scan: scan, openDirections: editDirections, openReducer: reducer,
+          openDimension: dimension, hints: _hints, offsetHints: _offsetHints, photoIndex: _photoIndex,
           suggestedName: name.isEmpty ? null : name,
           // Never compare a completed reading with a recycled gallery path.
           imagePath: _stored?.row.imagePath == _imagePath ? _imagePath : null,
@@ -1252,7 +1726,10 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
         ),
       ),
     );
-    if (mounted && widget.session.isCurrent) await _loadSavedScans();
+    if (mounted && widget.session.isCurrent) {
+      _showOriginalDimensions = false;
+      await _loadSavedScans();
+    }
   }
 
   @override
@@ -1435,8 +1912,135 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
         ),
       );
 
-  /// Before a scan, show the archive. After it, show dimensions as printed.
+  Widget _resultLine(AiSegment part, int index, Set<String> conflicts, bool original) {
+    final missing = scanDimensionMm(part) == null;
+    final id = part.id;
+    final prerequisite = _waitingFor[id]?.compareId;
+    final before = prerequisite == null ? -1 : _routeRows.indexWhere((s) => s.id == prerequisite);
+    final editable =
+        !original &&
+        _canOpenReview &&
+        id.isNotEmpty &&
+        _lastScan!.segments.where((s) => s.id == id).length == 1;
+    final hint = missing && editable && _preview != null && _stored?.row.imagePath != null
+        ? _routeHints[id]
+        : null;
+    final conflict =
+        conflicts.contains(id) || scanDimensionMismatch(part) || scanProjectionMismatch(part);
+    final edit =
+        editable &&
+        (missing ||
+            scanUsesProjection(part) || part.projectionsConfirmed ||
+            _preview == null ||
+            conflict && !part.userConfirmed);
+    return InkWell(
+      key: ValueKey('iso-find-$id'),
+      onTap: _aiBusy || _restoring
+          ? null
+          : edit
+          ? () => _openScanReview(dimension: id)
+          : _preview == null
+          ? null
+          : () => _openPreview(segment: part, number: index),
+      child: _ReadDimensionRow(
+        index: index,
+        segment: part,
+        pins: _bookmarks(part),
+        components: _lastScan!.components,
+        openEndName: _lastScan!.openEndName,
+        tr: _tr,
+        conflict: conflict,
+        hint: hint?.mm,
+        disputed: editable && _routeDisputes.containsKey(id),
+        checkFirst: editable && missing && before >= 0 ? before + 1 : null,
+        locatedBlank: editable && missing && _preview != null &&
+            _stored?.row.imagePath != null && _routeBlanks.containsKey(id),
+        choices: missing && editable && _preview != null && _stored?.row.imagePath != null
+            ? _photoIndex?.choicesFor(_lastScan!, part, _routeRows, _reservedPrints) ?? const []
+            : const [],
+        offset: missing && editable && _preview != null && _stored?.row.imagePath != null &&
+            _offsetHints[id]?.matches(part, _lastScan?.sourceHash) == true ? _offsetHints[id] : null,
+        edit: edit,
+        searchable: _preview != null,
+      ),
+    );
+  }
+
+  // The reader can return the last pipe first. Reuse the CUT traversal
+  // whenever each printed dimension corresponds to exactly one run.
+  // Cache it across rebuilds (zoom, keyboard, editing the scan name).
+  (AiScanResult, List<AiSegment>?, IsoPhotoIndex?)? _routeSource;
+  Map<String, IsoDimensionTrace> _routeHints = const {};
+  final _routeDisputes = <String, IsoDimensionTrace>{};
+  final _waitingFor = <String, IsoPendingPrint>{};
+  Map<String, IsoDimensionTrace> get _reservedPrints =>
+      _routeDisputes.isEmpty ? _routeHints : {..._routeHints, ..._routeDisputes};
+  final _routeBlanks = <String, IsoUnreadLine>{};
+  List<AiSegment> _routeRows = const [];
+
+  List<AiSegment> _inRouteOrder(AiScanResult scan, List<AiSegment>? edits) {
+    final source = (scan, edits, _photoIndex);
+    if (_routeSource == source) return _routeRows;
+    _routeSource = source;
+    _routeDisputes.clear();
+    _waitingFor.clear();
+    _routeBlanks.clear();
+    _routeHints = _hints;
+    final rows = (edits ?? scan.segments).where((s) => !s.auxiliary).toList();
+    _routeRows = rows;
+    final byId = {for (final row in rows) row.id: row};
+    if (rows.length < 2 || byId.length != rows.length || byId.containsKey('')) {
+      return rows;
+    }
+    final geometry = edits == null ? scan : scan.copyWith(segments: edits);
+    if (_photoIndex != null && (edits != null || scan.printConflicts.isNotEmpty || rows.length >= 4)) {
+      _routeHints = {
+        ..._photoIndex!.afterSelection(geometry, disputes: _routeDisputes,
+            unread: _routeBlanks, waitingFor: _waitingFor),
+        ..._hints,
+      }..removeWhere((id, _) => _routeDisputes.containsKey(id));
+      _routeBlanks.removeWhere((id, _) => _routeHints.containsKey(id) || _routeDisputes.containsKey(id));
+    }
+    final runs = planFromScan(geometry).segments;
+    if (runs.length != rows.length ||
+        runs.any((r) => r.sourceParts.length != 1)) {
+      return rows;
+    }
+    final ids = runs.map((r) => r.sourceParts.single).toList();
+    if (ids.toSet().length != rows.length || !ids.every(byId.containsKey)) {
+      return rows;
+    }
+    return _routeRows = [for (final id in ids) byId[id]!];
+  }
+
+  /// Keep both the corrected list and the original reading available.
   /// Only the review computes and saves the cutting lengths.
+  Widget? _sheetLabels() {
+    final photo = _preview;
+    final scan = _lastScan;
+    if (photo == null || scan == null || scan.isError || _aiBusy || _restoring) return null;
+    final saved = _readingFor(_stored?.row)?.reviewed;
+    final changed = saved != null && (saved.any((s) => s.userConfirmed) ||
+        saved.where((s) => !s.auxiliary).length !=
+            scan.segments.where((s) => !s.auxiliary).length);
+    final original = changed && _showOriginalDimensions;
+    final rows = _inRouteOrder(scan, changed && !original ? saved : null);
+    return IsoScanLabels(
+      photo: photo, scan: scan, rows: rows, index: _photoIndex,
+      hints: _routeHints, disputes: _routeDisputes, blanks: _routeBlanks,
+      onOpen: (part, number) {
+        if (!mounted || !identical(scan, _lastScan) || !identical(photo, _preview)) return;
+        if (!original && _canOpenReview && _stored?.row.imagePath != null &&
+            (scanDimensionMm(part) == null || scanUsesProjection(part) ||
+             _routeDisputes.containsKey(part.id))) {
+          _openScanReview(dimension: part.id);
+        } else {
+          _openPreview(segment: part, number: number);
+        }
+      },
+    );
+  }
+
   Widget _resultsPanel({required bool pinnedReview}) {
     final scan = _lastScan;
     if (scan == null || scan.isError) {
@@ -1484,11 +2088,157 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
         ],
       );
     }
-    final segments = scan.segments.where((s) => !s.auxiliary).toList();
+    final original = scan.segments.where((s) => !s.auxiliary).toList();
+    final saved = _readingFor(_stored?.row);
+    final edited = saved?.reviewed?.where((s) => !s.auxiliary).toList();
+    final changed = edited != null &&
+        (edited.length != original.length || edited.any((s) => s.userConfirmed));
+    final reviewing = changed && !_showOriginalDimensions;
+    final segments = _inRouteOrder(scan, reviewing ? saved?.reviewed : null);
+    final numbers = localSheetNumbers(scan, [for (final row in segments) row.id]);
+    final next =
+        _routeHints.isEmpty && _routeDisputes.isEmpty && _routeBlanks.isEmpty ||
+            changed && !reviewing ||
+            _preview == null ||
+            _stored?.row.imagePath == null ||
+            !_canOpenReview
+        ? -1
+        : segments.indexWhere(
+            (s) =>
+                !s.userConfirmed &&
+                scan.sourceHash != null &&
+                (_routeDisputes[s.id]?.hash == scan.sourceHash ||
+                    scanDimensionMm(s) == null && !scan.printConflicts.contains(s.id) &&
+                    (_routeHints[s.id]?.hash == scan.sourceHash ||
+                        _routeBlanks[s.id]?.location.hash == scan.sourceHash)),
+          );
+
+    // The fitter can start at either end. After checking the last
+    // run the next suggestion may be the very first row.
+    final following = reviewing &&
+        segments.any((s) => s.printLink != null || s.manualSpan != null);
+    final otherEnd = next >= 0 && following &&
+        (segments[next].fromId == null || segments[next].toId == null) &&
+        segments[next].dn != null &&
+        scan.components.any((c) => c.type == 'reducer');
+    // Locate the starting end first. A clear middle alone cannot tell
+    // the fitter which of two parallel legs belongs to the first row.
+    final offsetEnds = segments.length == 3 && scan.components.length == 2 &&
+        scan.components.every((c) => c.type == 'elbow45' || c.type == 'elbow90') &&
+        scanDimensionMm(segments.first) == null && scanDimensionMm(segments.last) == null &&
+        segments[1].fromId != null && segments[1].toId != null &&
+        _routeHints.keys.every((id) => id == segments[1].id) &&
+        _routeDisputes.isEmpty;
+    final chooseStart = (!changed || reviewing && offsetEnds) &&
+        _canOpenReview && !_aiBusy && !_restoring &&
+        _preview != null && _stored?.row.imagePath != null &&
+        (offsetEnds || _routeHints.isEmpty && segments.length >= 4 &&
+            segments.every((s) => scanDimensionMm(s) == null)) &&
+        (segments.first.fromId == null || segments.first.toId == null) &&
+        (_photoIndex?.choicesFor(scan, segments.first, segments, _reservedPrints).length ?? 0) >= 2;
+    final pendingOutlet = next < 0 && !chooseStart && _canOpenReview &&
+        !_aiBusy && !_restoring && _preview != null && _stored?.row.imagePath != null &&
+        (!changed || reviewing) && _photoIndex != null
+        ? segments.indexWhere((s) => !s.userConfirmed && scanDimensionMm(s) == null &&
+            _photoIndex!.outletFor(IsoLineRequest(scan, s.id)) != null)
+        : -1;
+    final conflicts = scan.printConflicts;
+    final places = _hasArchivedPhoto
+        ? _photoIndex?.offlinePageFor(scan.sourceHash)?.prints.length ?? 0 : 0;
+    final showFirst = segments.isEmpty || places > segments.length;
     return ListView(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
       children: [
-        if (!pinnedReview) _reviewAction(),
+        if (!pinnedReview && segments.isNotEmpty) _reviewAction(),
+        if (saved?.invalidReview == true)
+          Text(_tr('Nie udało się odtworzyć zmian. To pierwotny odczyt.',
+              'Could not load edits. Showing the original reading.'),
+              style: TextStyle(color: Theme.of(context).colorScheme.error)),
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            _SectionLabel(
+              text: reviewing
+                  ? _tr('Po korekcie', 'Reviewed')
+                  : segments.any((s) => scanDimensionMm(s) == null)
+                  ? _tr('Odcinki ISO', 'ISO runs')
+                  : _tr('Odczytane wymiary', 'Dimensions read'),
+              count: segments.length,
+            ),
+            if (changed)
+              TextButton(
+                key: const Key('iso-show-original'),
+                onPressed: () => setState(() => _showOriginalDimensions = reviewing),
+                child: Text(reviewing
+                    ? _tr('Pokaż odczyt', 'Show original')
+                    : _tr('Pokaż poprawki', 'Show edits')),
+              ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        if (_hasArchivedPhoto && showFirst)
+          _photoRouteAction(segments.length, places),
+        if (chooseStart) ...[
+          FilledButton.tonalIcon(
+            key: const Key('iso-select-first-pipe'),
+            icon: const Icon(Icons.image_search_rounded),
+            onPressed: () => _openScanReview(dimension: segments.first.id),
+            label: Text(_tr('Wskaż pierwszy odcinek', 'Select the first run')),
+          ),
+          const SizedBox(height: 4),
+        ] else if (pendingOutlet >= 0) ...[
+          FilledButton.tonalIcon(
+            key: const Key('iso-fill-outlet'),
+            icon: const Icon(Icons.my_location_outlined),
+            onPressed: () => _openScanReview(dimension: segments[pendingOutlet].id),
+            label: Text(_tr(
+              'Uzupełnij ISO ${pendingOutlet + 1} · odgałęzienie',
+              'Enter ISO ${pendingOutlet + 1} · branch',
+            ), textAlign: TextAlign.center),
+          ),
+          const SizedBox(height: 4),
+        ] else if (next > 0 ||
+            next == 0 && (following || _routeDisputes.containsKey(segments.first.id))) ...[
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton.tonalIcon(
+              key: const Key('iso-next-photo'),
+              icon: const Icon(Icons.image_search_rounded),
+              onPressed: () => _openScanReview(dimension: segments[next].id),
+              label: Text(_routeDisputes.containsKey(segments[next].id)
+                  ? _tr('Porównaj odczyty ISO ${next + 1}', 'Compare ISO ${next + 1} readings')
+                  : _routeBlanks.containsKey(segments[next].id)
+                  ? _tr('Wpisz wymiar ISO ${next + 1}', 'Enter ISO ${next + 1} length')
+                  : otherEnd
+                  ? _tr(
+                      'Sprawdź koniec DN${segments[next].dn} · ${localIsoNumber(_routeHints[segments[next].id]!.mm)} mm',
+                      'Check DN${segments[next].dn} end · ${localIsoNumber(_routeHints[segments[next].id]!.mm)} mm',
+                    )
+                  : _tr(
+                'Sprawdź ISO ${next + 1} · ${localIsoNumber(_routeHints[segments[next].id]!.mm)} mm',
+                'Check ISO ${next + 1} · ${localIsoNumber(_routeHints[segments[next].id]!.mm)} mm',
+              )),
+            ),
+          ),
+          const SizedBox(height: 4),
+        ],
+        if (segments.isNotEmpty) ...[
+          Text(chooseStart
+              ? _tr('Wybierz na zdjęciu, od którego końca zacząć. Długości cięcia policzymy osobno.',
+                  'Pick the starting end on the photo. Cut lengths are calculated separately.')
+              : _tr('To NIE są długości cięcia. Dotknij odcinka, aby go sprawdzić.',
+                  'These are not cut lengths. Tap a run to check it.'),
+              style: Theme.of(context).textTheme.bodySmall),
+          const SizedBox(height: 8),
+        ],
+        for (var i = 0; i < segments.length; i++)
+          _resultLine(segments[i], numbers[segments[i].id] ?? i + 1,
+              conflicts, changed && !reviewing),
+        if (_hasArchivedPhoto && !showFirst)
+          _photoRouteAction(segments.length, places),
         if (scan.needsUserInput.isNotEmpty || scan.uncertainty.isNotEmpty ||
             scan.warnings.isNotEmpty || scan.welds.isNotEmpty || scan.isHygienic) ...[
           const SizedBox(height: 8),
@@ -1499,22 +2249,7 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
             label: Text(_tr('Szczegóły odczytu', 'Scan details')),
           ),
         ],
-        const SizedBox(height: 8),
-        Text(
-          _tr(
-              'Wymiary ISO z rysunku to NIE są długości cięcia. Sprawdź je w przeglądzie.',
-              'ISO dimensions are not cut lengths. Check the cuts in the review.'),
-          style: TextStyle(fontSize: 12.5, height: 1.35, color: Theme.of(context).colorScheme.onSurfaceVariant),
-        ),
-        const SizedBox(height: 8),
-        _SectionLabel(
-          text: _tr('Odczytane wymiary', 'Dimensions read'),
-          count: segments.length,
-        ),
-        const SizedBox(height: 6),
-        for (var i = 0; i < segments.length; i++)
-          _ReadDimensionRow(index: i + 1, segment: segments[i], tr: _tr),
-        if (segments.isEmpty)
+        if (segments.isEmpty && !_hasArchivedPhoto)
           Text(
             _tr('AI nie odczytała żadnego odcinka rury.',
                 'The AI read no pipe runs.'),
@@ -1527,7 +2262,7 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
   Widget _buildScannerScaffold(BuildContext context) {
     // Keep the action clear of Android gesture navigation. On very short
     // screens leave it inline so it does not cover the drawing or keyboard.
-    final pinnedReview = _lastScan?.isError == false &&
+    final pinnedReview = _lastScan?.isError == false && _lastScan!.segments.isNotEmpty &&
         MediaQuery.sizeOf(context).height >= 440 &&
         MediaQuery.viewInsetsOf(context).bottom == 0;
     return PopScope(
@@ -1585,7 +2320,9 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
             ),
           ],
         ),
-        bottomNavigationBar: pinnedReview
+        bottomNavigationBar: _archiveStage != null
+            ? _archiveProgress(_archiveStage!)
+            : pinnedReview
             ? SafeArea(
                 top: false,
                 child: Padding(
@@ -1633,7 +2370,9 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
                         )
                       else
                       SizedBox(
-                        height: (viewport.maxHeight * .4).clamp(180.0, 500.0) + (_imagePath == null ? 0 : 48),
+                        height: _lastScan == null
+                            ? (viewport.maxHeight * .4).clamp(180.0, 500.0) + (_imagePath == null ? 0 : 48)
+                            : (viewport.maxHeight * .36).clamp(164.0, 420.0),
                         child: Container(
                           color: Theme.of(context).colorScheme.surfaceContainerLow,
                           child: Stack(
@@ -1649,6 +2388,7 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
                                     : _ImageViewer(
                                         image: _preview!.preview,
                                         viewer: _viewer,
+                                        labels: _sheetLabels(),
                                         onOpen: _openPreview,
                                         onChange: _pickImage,
                                         onRestore: _readingSaved ? _restorePhoto : null,
@@ -1688,6 +2428,8 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
                         ),
                       ),
 
+                      if (_lastScan?.isError == false)
+                        _resultsPanel(pinnedReview: pinnedReview),
                       // ── What the scan costs and what it needs ──────────────────────
                       if (!_aiBusy && _aiStatus != null)
                         Padding(
@@ -1734,6 +2476,10 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
                             isDense: true,
                             counterText: '',
                             labelText: _tr('Nazwa rurociągu', 'Pipe run name'),
+                            suffixIcon: _stored != null && !_nameDirty
+                                ? Icon(Icons.check_circle_outline, size: 20,
+                                    semanticLabel: _tr('Nazwa skanu zapisana.', 'Scan name saved.'))
+                                : null,
                             hintText:
                                 _tr('np. 6"-CWS-1234', 'e.g. 6"-CWS-1234'),
                             prefixIcon:
@@ -1749,15 +2495,11 @@ class _IsoScannerScreenState extends State<_IsoScannerBody> {
                           onPressed: _renaming || _aiBusy || _restoring ? null : _saveReadingName,
                         )),
 
-                      // ── What was read, and the one way to a cut list ───────────────
-                      // This screen shows the drawing's dimensions as read, never a
-                      // "CUT": a cut length needs the fittings' take-outs, the root gap
-                      // and the blocks on uncertain values — the review screen computes
-                      // all of that through the one engine.
-                      SizedBox(
-                        height: (viewport.maxHeight * .45).clamp(240.0, 600.0),
-                        child: _resultsPanel(pinnedReview: pinnedReview),
-                      ),
+                      if (_lastScan?.isError != false)
+                        SizedBox(
+                          height: (viewport.maxHeight * .45).clamp(240.0, 600.0),
+                          child: _resultsPanel(pinnedReview: pinnedReview),
+                        ),
                     ],
                   ),
                 ))),
@@ -1813,7 +2555,9 @@ class _ImageViewer extends StatelessWidget {
   final VoidCallback onOpen;
   final VoidCallback onResetZoom;
   final String Function(String, String) tr;
+  final Widget? labels;
   const _ImageViewer({
+    required this.labels,
     required this.image,
     required this.viewer,
     required this.onChange,
@@ -1838,7 +2582,10 @@ class _ImageViewer extends StatelessWidget {
                 fit: BoxFit.contain,
                 semanticLabel: tr('Zdjęcie izometryku', 'Isometric drawing photo'),
                 frameBuilder: (_, child, frame, sync) => frame != null || sync
-                    ? child
+                    ? labels == null ? child : Stack(children: [
+                        child,
+                        Positioned.fill(child: labels!),
+                      ])
                     : Center(child: Text(
                         tr('Wczytuję zdjęcie…', 'Loading photo…'),
                         key: const Key('iso-photo-loading'),
@@ -2104,13 +2851,46 @@ class _MissingInputRow extends StatelessWidget {
 
 /// One dimension as the AI read it: the drawing's number (ISO) and how sure
 /// the model was. Deliberately no CUT — see [_IsoScannerScreenState].
+String _isoEndpoint(String? id, AiSegment segment, List<AiComponent> components,
+  String? Function(String?) openEndName, String Function(String, String) tr) {
+    if (id == null || id.trim().isEmpty) return tr('koniec', 'end');
+    final name = openEndName(id);
+    if (name != null) return tr('koniec $name', 'end $name');
+    final part = components.where((c) => c.id == id).singleOrNull;
+    if (part == null || part.type != 'tee') return id;
+    if (part.branchId == segment.id && !part.runIds.contains(segment.id)) {
+      return tr('odgałęzienie $id', 'branch $id');
+    }
+    return tr('trójnik $id', 'tee $id');
+}
+
 class _ReadDimensionRow extends StatelessWidget {
   final int index;
   final AiSegment segment;
+  final List<AiComponent> components;
   final String Function(String, String) tr;
+  final IsoPhotoPins? pins;
+  final bool searchable, conflict, edit, disputed, locatedBlank;
+  final List<double?> choices;
+  final double? hint;
+  final IsoOffsetHint? offset;
+  final String? Function(String?) openEndName;
+  final int? checkFirst;
   const _ReadDimensionRow({
+    this.checkFirst,
+    required this.pins,
+    required this.openEndName,
+    required this.disputed,
+    required this.locatedBlank,
+    required this.conflict,
+    required this.searchable,
+    required this.choices,
+    required this.edit,
+    this.hint,
+    this.offset,
     required this.index,
     required this.segment,
+    required this.components,
     required this.tr,
   });
 
@@ -2118,23 +2898,115 @@ class _ReadDimensionRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final raw = segment.rawDimension?.trim();
-    final mm = segment.dimensionMm;
+    final derived = scanUsesProjection(segment);
+    final mm = derived ? scanDimensionMm(segment) : segment.dimensionMm;
     final hasRaw = raw != null && raw.isNotEmpty;
-    final hasMm = mm != null && mm.isFinite;
+    final hasMm = mm != null && mm.isFinite && mm > 0;
     final normalized = hasMm ? decimalInputText(mm).replaceFirst(RegExp(r'\.0$'), '') : null;
     final samePlainMm = hasRaw && hasMm && parseDecimal(raw) == mm;
-    final showConversion = hasRaw && hasMm && !samePlainMm &&
-        !RegExp(r'\bmm\b',caseSensitive:false).hasMatch(raw);
-    final shown = hasRaw ? raw : normalized ?? '—';
-    final (Color c, String conf) = switch (segment.confidence) {
-      AiConfidence.high => (colors.onSurfaceVariant, tr('pewny', 'sure')),
-      AiConfidence.medium => (Theme.of(context).brightness == Brightness.dark ? const Color(0xFFFFCE78) : const Color(0xFF80580D), tr('średnio pewny', 'medium')),
-      _ => (colors.error, tr('niepewny', 'unsure')),
-    };
-    final compact = MediaQuery.sizeOf(context).width < 380 &&
+    final showConversion =
+        hasRaw && hasMm && !samePlainMm && !RegExp(r'\bmm\b', caseSensitive: false).hasMatch(raw);
+    final missing = scanDimensionMm(segment) == null;
+    final partial = !segment.userConfirmed && segment.partialProjections.isNotEmpty;
+    final knownLegs = (partial ? segment.partialProjections : segment.projections)
+        .entries.where((e) => e.value != null).map((e) {
+      final axis = switch (e.key.toUpperCase()) {
+        'UP' => tr('góra', 'up'),
+        'DOWN' => tr('dół', 'down'),
+        _ => e.key,
+      };
+      return '$axis ${localIsoNumber(e.value!)}';
+    }).join(' · ');
+    final axes = segment.partialProjections.entries.where((e) => e.value == null)
+        .map((e) => switch (e.key.toUpperCase()) {
+          'UP' => tr('góra', 'up'),
+          'DOWN' => tr('dół', 'down'),
+          _ => e.key,
+        }).join(', ');
+    final chooseLine = !locatedBlank && choices.isNotEmpty;
+    String options() {
+      if (choices.contains(null)) {
+        return choices.length == 2 && (segment.fromId == null || segment.toId == null)
+            ? tr('wybierz koniec rury', 'choose pipe end')
+            : tr('porównaj na zdjęciu', 'compare on photo');
+      }
+      final values = choices.toSet();
+      if (choices.length == 1) {
+        final n = localIsoNumber(choices.first!);
+        return tr('$n mm · sprawdź', '$n mm · check');
+      }
+      if (choices.length == 2) {
+        final a = localIsoNumber(choices.first!), b = localIsoNumber(choices.last!);
+        return values.length == 1
+            ? tr('$a mm · 2 miejsca', '$a mm · 2 locations')
+            : tr('$a lub $b mm', '$a or $b mm');
+      }
+      return tr('wybierz na zdjęciu', 'choose on photo');
+    }
+    final shown = disputed
+        ? tr('Dwa odczyty', 'Two readings')
+        : offset != null
+        ? tr('Skos ≈ ${localIsoNumber(offset!.total)} mm', 'Offset ≈ ${localIsoNumber(offset!.total)} mm')
+        : hint != null
+        ? '${localIsoNumber(hint!)} mm'
+        : locatedBlank
+        ? tr('Wpisz wymiar', 'Enter length')
+        : checkFirst != null
+        ? tr('Powtórzony odczyt', 'Repeated reading')
+        : chooseLine
+        ? tr('Wskaż linię', 'Select a line')
+        : missing && partial
+        ? tr('Niepełny skos', 'Incomplete offset')
+        : missing && (!hasRaw || raw == '?')
+        ? tr('Brak wymiaru', 'No dimension')
+        : hasRaw
+        ? raw
+        : normalized ?? '—';
+    String endpoint(String? id) => _isoEndpoint(id, segment, components, openEndName, tr);
+    final (Color c, String conf) = segment.userConfirmed
+        ? (colors.primary, tr('wpisano', 'entered'))
+        : offset != null
+        ? (colors.primary, tr('Sprawdź rzut · $axes ${localIsoNumber(offset!.trace.mm)} mm',
+            'Check projection · $axes ${localIsoNumber(offset!.trace.mm)} mm'))
+        : hint != null
+        ? (colors.primary, tr('ze zdjęcia · sprawdź', 'photo · verify'))
+        : disputed
+        ? (colors.error, tr('porównaj na zdjęciu', 'compare on photo'))
+        : locatedBlank
+        ? (colors.primary, tr('pokaż na zdjęciu', 'show on photo'))
+        : checkFirst != null
+        ? (colors.primary, tr('najpierw porównaj ISO $checkFirst', 'compare ISO $checkFirst first'))
+        : chooseLine
+        ? (colors.primary, options())
+        : partial
+        ? (colors.error, tr('Uzupełnij rzut · $axes', 'Complete projection · $axes'))
+        : missing
+        ? (colors.error, edit ? tr('uzupełnij', 'enter') : tr('brak', 'missing'))
+        : conflict
+        ? (colors.error, tr('sprawdź wymiar', 'check dimension'))
+        : pins != null
+        ? (colors.primary, pins!.chosen(segment.id) != null
+            ? tr('przypisano', 'linked') : tr('wskaż linię', 'pick line'))
+        : derived
+        ? (colors.primary, tr('z rzutów', 'from projections'))
+        : switch (segment.confidence) {
+            AiConfidence.high => (colors.onSurfaceVariant, tr('pewny', 'sure')),
+            AiConfidence.medium => (
+              Theme.of(context).brightness == Brightness.dark
+                  ? const Color(0xFFFFCE78)
+                  : const Color(0xFF80580D),
+              tr('średnio pewny', 'medium'),
+            ),
+            _ => (colors.error, tr('niepewny', 'unsure')),
+          };
+    final compact =
+        disputed || checkFirst != null || partial || chooseLine || hint != null ||
+        MediaQuery.sizeOf(context).width < 365 ||
         MediaQuery.textScalerOf(context).scale(12) >= 16;
-    final confidence = Text(conf,
-        style: TextStyle(color: c, fontSize: 12, fontWeight: FontWeight.w700));
+    final confidence = Text(
+      conf,
+      style: TextStyle(color: c, fontSize: 12, fontWeight: FontWeight.w700),
+    );
     return Container(
       margin: const EdgeInsets.only(bottom: 4),
       constraints: const BoxConstraints(minHeight: 44),
@@ -2146,26 +3018,82 @@ class _ReadDimensionRow extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Text('$index.',
-              style: TextStyle(
-                  color: colors.secondary, fontSize: 13, fontWeight: FontWeight.w800)),
+          Text(
+            '$index.',
+            style: TextStyle(color: colors.secondary, fontSize: 13, fontWeight: FontWeight.w800),
+          ),
           const SizedBox(width: 10),
-          Text('ISO ',
-              style: TextStyle(
-                  color: colors.onSurfaceVariant, fontSize: 12, fontWeight: FontWeight.w700)),
-          Expanded(child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 4, children: [
-                Text(shown, style: TextStyle(color: colors.onSurface, fontSize: 15, fontWeight: FontWeight.w800)),
-                if (samePlainMm || (!hasRaw && hasMm)) Text('mm', style: TextStyle(color: colors.onSurfaceVariant, fontSize: 13)),
-              ]),
-              if (compact) confidence,
-              if (showConversion) Text('$normalized mm', style: TextStyle(color: colors.onSurfaceVariant, fontSize: 13)),
-            ],
-          )),
+          Text(
+            'ISO ',
+            style: TextStyle(
+              color: colors.onSurfaceVariant,
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 4,
+                  children: [
+                    Text(
+                      shown,
+                      style: TextStyle(
+                        color: colors.onSurface,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    if (!disputed && (samePlainMm || (!hasRaw && hasMm)))
+                      Text('mm', style: TextStyle(color: colors.onSurfaceVariant, fontSize: 13)),
+                    if (segment.dn case final dn? when dn > 0)
+                      Text('DN$dn', style: TextStyle(color: colors.onSurfaceVariant,
+                          fontWeight: FontWeight.w600, fontSize: 12)),
+                  ],
+                ),
+                if (segment.fromId != null || segment.toId != null)
+                  Wrap(
+                    spacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text(endpoint(segment.fromId), style: Theme.of(context).textTheme.bodySmall),
+                      Icon(Icons.arrow_forward_rounded, size: 14, color: colors.onSurfaceVariant),
+                      Text(endpoint(segment.toId), style: Theme.of(context).textTheme.bodySmall),
+                    ],
+                  ),
+                if ((partial || derived || segment.projectionsConfirmed) && knownLegs.isNotEmpty)
+                  Text('$knownLegs mm', style: Theme.of(context).textTheme.bodySmall),
+                if (compact) confidence,
+                if (!disputed && showConversion)
+                  Text(
+                    '$normalized mm',
+                    style: TextStyle(color: colors.onSurfaceVariant, fontSize: 13),
+                  ),
+              ],
+            ),
+          ),
           const SizedBox(width: 6),
           if (!compact) confidence,
+          if (edit) ...[
+            const SizedBox(width: 6),
+            Icon(
+              Icons.edit_outlined,
+              size: 20,
+              color: colors.primary,
+              semanticLabel: tr('Sprawdź wymiar', 'Check dimension'),
+            ),
+          ] else if (searchable) ...[
+            const SizedBox(width: 8),
+            Icon(
+              Icons.image_search_outlined,
+              size: 22,
+              color: colors.primary,
+              semanticLabel: tr('Pokaż na rysunku', 'Show on drawing'),
+            ),
+          ],
         ],
       ),
     );

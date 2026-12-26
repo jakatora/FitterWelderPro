@@ -2,9 +2,8 @@
 ///
 /// Centreline lengths stay the ISO millimetres already stored on the scene.
 /// The arc only replaces the sharp corner: each straight stops on the tangent
-/// point, and the bend radius is the ASME B16.9 long-radius centreline radius
-/// (dimension A of a 90° LR elbow), shortened only when a run is too short
-/// for two full tangents.
+/// point. Prefer measured take-outs. The LR table is a schematic fallback
+/// for legacy scenes without an explicit component dimension.
 library;
 
 import 'dart:math' as math;
@@ -39,6 +38,8 @@ class ElbowArc {
     required this.odMm,
     required this.runInId,
     required this.runOutId,
+    this.showWelds = true,
+    this.fittingId,
   });
 
   final PipeSceneVec corner;
@@ -56,6 +57,8 @@ class ElbowArc {
   final double odMm;
   final String runInId;
   final String runOutId;
+  final bool showWelds;
+  final String? fittingId;
 
   /// Point on the centreline arc, [t] from 0 at [tangentIn] to 1 at [tangentOut].
   PipeSceneVec pointAt(double t) {
@@ -95,6 +98,8 @@ ElbowArc? buildElbowArc({
   required double odMm,
   required String runInId,
   required String runOutId,
+  bool showWelds = true,
+  String? fittingId,
   double tangentInMm = double.infinity,
   double tangentOutMm = double.infinity,
 }) {
@@ -128,7 +133,8 @@ ElbowArc? buildElbowArc({
   if (radialIn == null || normal == null) return null;
 
   // The far tangent must land on the outgoing centreline.
-  final end = center + _rotate(radialIn, normal, angle * math.pi / 180) * radius;
+  final end =
+      center + _rotate(radialIn, normal, angle * math.pi / 180) * radius;
   if ((end - tangentOut).length > 0.8) return null;
 
   return ElbowArc(
@@ -145,66 +151,137 @@ ElbowArc? buildElbowArc({
     odMm: odMm,
     runInId: runInId,
     runOutId: runOutId,
+    showWelds: showWelds,
+    fittingId: fittingId,
   );
 }
 
-class _EndRef {
-  _EndRef(this.run, this.atStart);
-  final PipeSceneRun run;
-  final bool atStart;
-  PipeSceneVec get point => atStart ? run.start : run.end;
-
-  /// Direction pointing into the joint along this run.
-  PipeSceneVec get intoJoint =>
-      atStart ? (run.start - run.end) : (run.end - run.start);
+/// Validate against both ends of each pipe. The fitter can enter unequal
+/// dimensions, so neither elbow can be limited to a fixed share of the ISO.
+PipeScene checkElbowGeometry(PipeScene scene, {required bool english}) {
+  final blocked = {...scene.elbowIssues};
+  final notes = {...blocked.values};
+  final dimensions = {...scene.dimensionWarnings};
+  _resolveArcs(scene, (run, clearance, ids) {
+    final name = run.label;
+    final message = clearance
+        ? (english
+            ? '$name — no straight pipe left. Check ISO, elbow dimensions and gaps.'
+            : '$name — brak miejsca na rurę. Sprawdź ISO, wymiary kolan i szczeliny.')
+        : (english
+            ? '$name — check the elbow angle and centre-to-end. Bend hidden.'
+            : '$name — sprawdź kąt i wymiar kolana do osi. Łuk ukryty.');
+    if (notes.add(message) &&
+        clearance &&
+        run.id.isNotEmpty &&
+        scene.runs.where((r) => r.label == name).length == 1) {
+      dimensions[scene.warnings.length + notes.length - 1] = run.id;
+    }
+    for (final id in ids.whereType<String>()) {
+      blocked[id] = message;
+    }
+  });
+  if (notes.isEmpty && blocked.isEmpty) return scene;
+  return PipeScene(
+    runs: scene.runs,
+    omittedRunCount: scene.omittedRunCount,
+    canReverseRoute: scene.canReverseRoute,
+    dimensionWarnings: Map.unmodifiable(dimensions),
+    directionWarnings: scene.directionWarnings,
+    reducerWarnings: scene.reducerWarnings,
+    fittings: scene.fittings,
+    frame: scene.frame,
+    inferBends: scene.inferBends,
+    drawingYaw: scene.drawingYaw,
+    title: scene.title,
+    elbowIssues: Map.unmodifiable(blocked),
+    warnings: List.unmodifiable([...scene.warnings, ...notes]),
+  );
 }
 
-/// Elbows implied by the route itself, including joints that have no fitting
-/// marker. A tee (three or more runs) is left to the fitting solids.
-List<ElbowArc> elbowArcsForScene(PipeScene scene) {
-  const tol = 0.8;
-  final ends = <_EndRef>[
-    for (final run in scene.runs) ...[
-      _EndRef(run, true),
-      _EndRef(run, false),
-    ],
-  ];
-  final used = <int>{};
+List<ElbowArc> elbowArcsForScene(PipeScene scene) => _resolveArcs(scene, null);
+
+List<ElbowArc> _resolveArcs(
+    PipeScene scene,
+    void Function(PipeSceneRun run, bool clearance, Iterable<String?> ids)?
+        warn) {
   final arcs = <ElbowArc>[];
-  for (var i = 0; i < ends.length; i++) {
-    if (!used.add(i)) continue;
-    final group = <int>[i];
-    for (var j = i + 1; j < ends.length; j++) {
-      if (used.contains(j)) continue;
-      if ((ends[j].point - ends[i].point).length <= tol) {
-        group.add(j);
-        used.add(j);
-      }
-    }
-    if (group.length != 2) continue;
-    final a = ends[group[0]];
-    final b = ends[group[1]];
-    if (a.run.id == b.run.id) continue;
-    // a.intoJoint arrives at the corner; the other run leaves along -intoJoint.
+  final ends = <PipeSceneRun, List<ElbowArc>>{};
+  void add(SceneEnd a, PipeSceneVec outgoing, PipeSceneFitting? fitting,
+      [SceneEnd? b]) {
+    if (scene.elbowIssues.containsKey(fitting?.id)) return;
     final incoming = a.intoJoint;
-    final outgoing = -b.intoJoint;
-    final dn = a.run.dn ?? b.run.dn;
-    final od = math.max(a.run.odMm, b.run.odMm);
-    final radius = elbowBendRadiusMm(dn, od);
-    final arc = buildElbowArc(
-      corner: a.point,
-      incoming: incoming,
-      outgoing: outgoing,
-      radiusMm: radius,
-      odMm: od,
-      runInId: a.run.id,
-      runOutId: b.run.id,
-      tangentInMm: a.run.lengthMm * 0.45,
-      tangentOutMm: b.run.lengthMm * 0.45,
-    );
-    if (arc != null) arcs.add(arc);
+    final angle = sceneBendAngleDeg(incoming, outgoing);
+    final dn = a.run.dn ?? b?.run.dn ?? fitting?.dn;
+    final od = math.max(a.run.odMm, b?.run.odMm ?? a.run.odMm);
+    final takeout = fitting?.elbowTakeoutMm;
+    final expected = fitting?.elbowDegrees;
+    final radius = takeout == null
+        ? elbowBendRadiusMm(dn, od)
+        : takeout / math.tan(angle * math.pi / 360);
+    final invalid = (expected != null && (angle - expected).abs() > 2) ||
+        (takeout != null && radius <= od / 2);
+    final arc = invalid
+        ? null
+        : buildElbowArc(
+            corner: a.point,
+            incoming: incoming,
+            outgoing: outgoing,
+            radiusMm: radius,
+            odMm: od,
+            runInId: a.run.id,
+            showWelds: fitting == null ||
+                fitting.connection == SceneConnection.welded ||
+                fitting.connection == SceneConnection.sketch,
+            fittingId: fitting?.id,
+            runOutId: b?.run.id ?? '',
+          );
+    if (arc == null) {
+      warn?.call(a.run, false, [fitting?.id]);
+      return;
+    }
+    arcs.add(arc);
+    (ends[a.run] ??= []).add(arc);
+    if (b != null) (ends[b.run] ??= []).add(arc);
   }
-  return arcs;
+
+  for (final joint in SceneJoint.of(scene)) {
+    if (!joint.bend) {
+      final fitting = joint.parts.singleOrNull;
+      if (joint.ends.length == 2 &&
+          fitting?.kind == PipeSceneFittingKind.elbow) {
+        warn?.call(joint.ends.first.run, false, [fitting!.id]);
+      }
+      continue;
+    }
+    final b = joint.ends.last;
+    add(joint.ends.first, -b.intoJoint, joint.parts.singleOrNull, b);
+  }
+  for (final fitting in scene.fittings) {
+    if (fitting.terminalRunId == null || fitting.outgoing == null) continue;
+    final run =
+        scene.runs.where((r) => r.id == fitting.terminalRunId).singleOrNull;
+    if (run == null) continue;
+    add(SceneEnd(run, (run.start - fitting.at).length < .8), fitting.outgoing!,
+        fitting);
+  }
+
+  final rejected = <ElbowArc>{};
+  for (final entry in ends.entries) {
+    final run = entry.key;
+    var left = run.delta.length - run.startBodyMm - run.endBodyMm;
+    final gap = run.rootGapMm;
+    if (run.startBodyMm > 0) left -= gap;
+    if (run.endBodyMm > 0) left -= gap;
+    for (final arc in entry.value) {
+      left -= (arc.corner - arc.tangentIn).length;
+      if (arc.showWelds) left -= gap;
+    }
+    if (left > 1e-6) continue;
+    warn?.call(run, true, entry.value.map((arc) => arc.fittingId));
+    rejected.addAll(entry.value);
+  }
+  return arcs.where((arc) => !rejected.contains(arc)).toList();
 }
 
 /// Straight centreline left after both end elbows take their tangents.
@@ -225,6 +302,21 @@ List<ElbowArc> elbowArcsForScene(PipeScene scene) {
       if ((run.start - arc.corner).length < 0.8) start = arc.tangentOut;
       if ((run.end - arc.corner).length < 0.8) end = arc.tangentOut;
     }
+  }
+  start = start + dir * run.startBodyMm;
+  end = end - dir * run.endBodyMm;
+  // A clearance can only belong to a connected end. Check it against
+  // the approved cut before drawing it. Leave an open end in place.
+  final gap = run.rootGapMm, cut = run.cutMm;
+  final aGap = (start - run.start).length > .001 ? gap : 0.0;
+  final bGap = (run.end - end).length > .001 ? gap : 0.0;
+  if (gap > 0 &&
+      gap.isFinite &&
+      cut != null &&
+      cut > 0 &&
+      ((end - start).dot(dir) - cut - aGap - bGap).abs() < .001) {
+    start = start + dir * aGap;
+    end = end - dir * bGap;
   }
   return (start: start, end: end);
 }

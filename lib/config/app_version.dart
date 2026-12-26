@@ -4,4 +4,4 @@
 // przy starcie. Test test/config/app_version_test.dart pilnuje zgodności z
 // `version:` w pubspec.yaml — podbijasz wersję, podbijasz też tę stałą.
 
-const String kAppVersion = '0.5.90+2111';
+const String kAppVersion = '0.6.0+2125';

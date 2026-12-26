@@ -209,7 +209,7 @@ String formatBarPieces(BarPlan plan) =>
 /// than an instruction to work it out. [piece] is any part of the split cut.
 ///
 /// PL: `S03: odcinek 7000 mm dłuższy niż sztanga 6000 mm — dzielony na
-/// 2 części: 6000 + 997 mm (odjęto gap 3 mm dodatkowej spoiny łączącej).`
+/// 2 części: 6000 + 997 mm (odjęto szczelinę 3 mm dodatkowej spoiny łączącej).`
 ///
 /// [withLabel] false drops the leading `S03: ` (for a CSV row that already
 /// carries the label in its own column).
@@ -249,11 +249,11 @@ String oversizeCutWarning(
   final String tail;
   if (hasGap) {
     if (welds == 1) {
-      tail = '(odjęto gap $gap mm dodatkowej spoiny łączącej).';
+      tail = '(odjęto szczelinę $gap mm dodatkowej spoiny łączącej).';
     } else if (_plPaucal(welds)) {
-      tail = '(odjęto gap $gap mm × $welds dodatkowe spoiny łączące).';
+      tail = '(odjęto szczelinę $gap mm × $welds dodatkowe spoiny łączące).';
     } else {
-      tail = '(odjęto gap $gap mm × $welds dodatkowych spoin łączących).';
+      tail = '(odjęto szczelinę $gap mm × $welds dodatkowych spoin łączących).';
     }
   } else {
     final String weldText;
@@ -264,7 +264,7 @@ String oversizeCutWarning(
     } else {
       weldText = '$welds dodatkowych spoin łączących';
     }
-    tail = '$weldText (gap projektu 0 mm — nic nie odjęto).';
+    tail = '$weldText (szczelina projektu 0 mm — nic nie odjęto).';
   }
   return '${prefix}odcinek $length mm dłuższy niż sztanga $stock mm — '
       'dzielony na $split${hasGap ? ' ' : '; '}$tail';
@@ -289,6 +289,7 @@ String buildCutListText({
   ProjectIdentity? identity,
   String? printedSheet,
   bool sheetEdited = false,
+  ScanOmissions? scanOmissions,
 }) {
   final buf = StringBuffer();
   final stock = stockLengthMm.isFinite
@@ -303,6 +304,9 @@ String buildCutListText({
   }
   if (cutSheetCaption(printedSheet, english: english, edited: sheetEdited) case final caption?) {
     buf.writeln(caption);
+  }
+  if (scanOmissions != null) {
+    buf.writeln(scanOmissions.description(english: english));
   }
   buf.writeln(english
       ? 'Material: $materialGroup  Stock: $stock mm  Kerf: $kerf mm'

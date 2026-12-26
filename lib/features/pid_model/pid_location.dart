@@ -32,6 +32,18 @@ class PidPartLocation extends StatefulWidget {
 class _PidPartLocationState extends State<PidPartLocation> {
   bool contrast = false;
   Size? lastFit;
+  bool fullSheet = false;
+
+  @override
+  void didUpdateWidget(PidPartLocation oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // Browsing another hit on this sheet should follow its position while
+    // retaining contrast and the user's explicit full-sheet view.
+    if (widget.zoomOnOpen && oldWidget.region != widget.region && !fullSheet) {
+      lastFit = null;
+    }
+  }
+
   final transform = TransformationController();
   @override
   void dispose() {
@@ -88,6 +100,7 @@ class _PidPartLocationState extends State<PidPartLocation> {
                   ? requested.intersect(sheet)
                   : requested;
               void zoomToRegion() {
+                fullSheet = false;
                 final span = math.max(1.0,
                     widget.minVisibleSpan * toScreen * (edge ? 1.5 : 1));
                 final scale = math
@@ -133,6 +146,7 @@ class _PidPartLocationState extends State<PidPartLocation> {
                                 child: InteractiveViewer(
                                     key: const ValueKey('location-view'),
                                     transformationController: transform,
+                                    onInteractionStart: (_) => fullSheet = false,
                                     maxScale: 12,
                                     child: Stack(fit: StackFit.expand, children: [
                                       Positioned.fromRect(
@@ -157,7 +171,10 @@ class _PidPartLocationState extends State<PidPartLocation> {
                       spacing: 6,
                       children: [
                       TextButton.icon(
-                          onPressed: () => transform.value = Matrix4.identity(),
+                          onPressed: () {
+                            fullSheet = true;
+                            transform.value = Matrix4.identity();
+                          },
                           icon: const Icon(Icons.fit_screen),
                           label: Text(tr('Cały arkusz', 'Full sheet'))),
                       FilledButton.tonalIcon(

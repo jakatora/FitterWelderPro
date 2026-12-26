@@ -144,6 +144,7 @@ class ProjectDao {
         'created_at': p.createdAt,
         'updated_at': p.updatedAt,
         if (p.scanRef != null) 'scan_ref': p.scanRef,
+        if (p.scanOmissions case final skipped?) 'scan_omissions': skipped.encode(),
         ...p.identity.toRow(),
       });
       String? savedPage;
@@ -511,11 +512,14 @@ class ProjectDao {
         // (e.g. saved under the builder's old start-only weld count): the
         // recompute is still the builder's number, but the fitter is told
         // which segments to look at before he cuts them.
-        final welds = PrefabEngine.weldCountForEnds(
-          startIsOpenEnd: seg.startKind == 'logical',
-          endIsOpenEnd: seg.endKind == 'logical',
+        final codes = splitIsoRef(seg.isoRef);
+        final gapCount = PrefabEngine.rootGapCount(
+          startKind: seg.startKind,
+          endKind: seg.endKind,
+          startRef: codes.start,
+          endRef: codes.end,
         );
-        final expected = seg.cutMm + (oldGap - gapMm) * welds;
+        final expected = seg.cutMm + (oldGap - gapMm) * gapCount;
         if ((cut - expected).abs() > 0.05) beyond.add(seg.seqNo);
 
         await txn.update(

@@ -38,6 +38,7 @@ Rect _workRegion(PhotoMark mark) {
 String _workTitle(PhotoMark mark, bool pl) {
   final info = mark.part?.info;
   if (info == null) return mark.note!.text.trim();
+  if (_possibleValve(info)) return _possibleValveTitle(info, pl);
   return [
     info.noun(pl),
     if (info.tag.trim().isNotEmpty)

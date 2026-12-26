@@ -229,6 +229,14 @@ class PdfExportService {
                 if (cutSheetCaption(p.printedSheet, english: t.english, edited: p.sheetEdited) case final caption?)
                   pw.Text(caption,
                       style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold, color: _kInk)),
+                if (p.scanOmissions case final skipped?)
+                  pw.Padding(
+                    padding: const pw.EdgeInsets.symmetric(vertical: 3),
+                    child: pw.Text(
+                      skipped.description(english: t.english, compact: true),
+                      style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold, color: _kInk),
+                    ),
+                  ),
                 if (identity.isNotEmpty)
                   pw.Text(identity,
                       style: pw.TextStyle(fontSize: 9, color: _kInk)),
@@ -350,7 +358,7 @@ class PdfExportService {
             ),
             children: [
               _head(t('Sztanga', 'Bar')),
-              _head(t('Odcinki (segment: mm)', 'Pieces (segment: mm)')),
+              _head(t('Części (segment: mm)', 'Pieces (segment: mm)')),
               _head(t('Cięcia', 'Cuts')),
               _head(t('Zostaje', 'Remaining')),
             ],
@@ -589,7 +597,7 @@ class _Tr {
 
   String pieces(int n) => english
       ? (n == 1 ? '1 piece' : '$n pieces')
-      : '$n ${_pl(n, 'odcinek', 'odcinki', 'odcinków')}';
+      : '$n ${_pl(n, 'część', 'części', 'części')}';
 
   String bars(int n) => english
       ? (n == 1 ? '1 bar' : '$n bars')

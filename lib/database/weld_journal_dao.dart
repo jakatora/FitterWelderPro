@@ -200,6 +200,37 @@ class WeldJournalDao with _JournalOwnerAccess {
     });
   }
 
+  /// Recheck the proposed CUT handover under the same lock as its inserts.
+  /// A failed weld or audit write must roll back the entire transfer.
+  Future<void> insertCutBatch(
+    List<WeldEntry> entries, {
+    required Future<void> Function(Transaction txn, LocalRecordOwner owner,
+            Iterable<WeldEntry> existing)
+        validate,
+    LocalRecordOwner? expectedOwner,
+  }) async {
+    if (entries.isEmpty) return;
+    final batch = List<WeldEntry>.unmodifiable(entries);
+    final projectId = batch.first.projectId;
+    if (projectId == null ||
+        batch.any((e) =>
+            e.projectId != projectId ||
+            e.isDeleted ||
+            e.status != WeldStatus.pending ||
+            e.cutSlot == null ||
+            e.cutSlot == 'scan')) {
+      throw ArgumentError('Expected pending welds from one CUT project');
+    }
+    await _ownedTransaction((txn, owner) async {
+      final rows = await readOwnedWeldJournalRows(txn, owner);
+      await validate(txn, owner, rows.map(WeldEntry.fromRow));
+      await _checkCutLink(txn, owner, projectId);
+      for (final entry in batch) {
+        await _insertWithHistory(txn, owner, entry, '', null);
+      }
+    }, expectedOwner: expectedOwner);
+  }
+
   Future<void> _insertWithHistory(Transaction txn, LocalRecordOwner owner,
       WeldEntry e, String by, String? warning) async {
     owner.requireCurrent();

@@ -105,7 +105,11 @@ class AppDatabase {
   // v42: confirmed weld mark corrections, separate from the archived scan.
   // v43: resumable fitter corrections, never overwrite the scanned source.
   // v44: the printed sheet on a saved CUT outlives the 30-photo archive.
-  static const int _dbVersion = 44;
+  // v45: immutable omissions at partial scan import, independent of the archive.
+  // v46: source of a weld is independent of the editable notes.
+  // v47: disposable local ISO recognition cache, never part of a scan reference.
+  // v48: reversible photo markers, separate from reviewed dimensions and CUT.
+  static const int _dbVersion = 48;
 
   /// The schema version [get] opens the database at.
   ///
@@ -177,8 +181,11 @@ class AppDatabase {
       await _ensureColumn(connection, 'iso_drawings', 'site_photo_path', 'TEXT');
       await _ensureColumn(connection, 'projects', 'scan_ref', 'TEXT');
       await _ensureColumn(connection, 'projects', 'scan_sheet', 'TEXT');
+      await _ensureColumn(connection, 'projects', 'scan_omissions', 'TEXT');
       await _ensureColumn(connection, 'iso_scans', 'weld_numbers', 'TEXT');
       await _ensureColumn(connection, 'iso_scans', 'cut_review', 'TEXT');
+      await _ensureColumn(connection, 'iso_scans', 'local_ink', 'TEXT');
+      await _ensureColumn(connection, 'iso_scans', 'photo_pins', 'TEXT');
       await connection.transaction((txn) => _ensureJournalOwners(txn));
       await _ensureColumn(connection, 'welder_certificates', 'owner_scope',
           "TEXT NOT NULL DEFAULT 'guest'");
@@ -629,6 +636,22 @@ CREATE TABLE IF NOT EXISTS projects (
       }
     }
 
+    if (oldVersion < 45) {
+      await _ensureColumn(db, 'projects', 'scan_omissions', 'TEXT');
+    }
+
+    if (oldVersion < 46) {
+      await _ensureColumn(db, 'weld_journal', 'cut_slot', 'TEXT');
+      await _ensureColumn(db, 'weld_journal', 'cut_segment_id', 'TEXT');
+    }
+
+    if (oldVersion < 48) {
+      await _ensureColumn(db, 'iso_scans', 'photo_pins', 'TEXT');
+    }
+    if (oldVersion < 47) {
+      await _ensureColumn(db, 'iso_scans', 'local_ink', 'TEXT');
+    }
+
     // Last, now that every column the indexes reference exists.
     await _createIndexes(db);
   }
@@ -1038,6 +1061,7 @@ CREATE TABLE IF NOT EXISTS projects (
   updated_at INTEGER NOT NULL,
   scan_ref TEXT,
   scan_sheet TEXT,
+  scan_omissions TEXT,
 ${_columnsDdl(kProjectIdentityColumns)}
 );
 ''');
@@ -1182,6 +1206,8 @@ CREATE TABLE IF NOT EXISTS weld_journal (
   material TEXT,
   od TEXT,
   header_od TEXT,
+  cut_slot TEXT,
+  cut_segment_id TEXT,
   t TEXT,
   method TEXT,
   welder TEXT,
@@ -1489,6 +1515,8 @@ CREATE TABLE IF NOT EXISTS iso_scans (
   envelope_json TEXT NOT NULL,
   weld_numbers TEXT,
   cut_review TEXT,
+  local_ink TEXT,
+  photo_pins TEXT,
   created_at INTEGER NOT NULL
 );
 ''');

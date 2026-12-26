@@ -25,6 +25,7 @@ import '../database/project_dao.dart';
 import '../models/project.dart';
 import '../models/scan_sheet.dart';
 import '../widgets/workshop_app_bar.dart';
+import '../widgets/scan_import_notice.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart' show mapEquals;
 import '../widgets/empty_state.dart';
@@ -419,6 +420,11 @@ class _WeldJournalScreenState extends State<_JournalScreen> {
                         SliverToBoxAdapter(child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
+                    if (_cut?.scanOmissions case final skipped?)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(14, 12, 14, 0),
+                        child: ScanImportNotice(omissions: skipped),
+                      ),
                     if (_cut case final cut?)
                       Container(
                         key: const ValueKey('journal-cut-scope'),
@@ -977,6 +983,7 @@ class _WeldJournalScreenState extends State<_JournalScreen> {
       // Identify the CUT source, never apply client/targets from a namesake.
       return WeldJournalPdfHeader(projectTitle: [
         'CUT', cut.name, cut.lineNo, cut.identity.isoWithRev(english: true),
+        cut.scanOmissions?.description(english: AppLanguageController.isEnglish, compact: true),
       ].whereType<String>().where((s) => s.trim().isNotEmpty).join(' · '));
     }
     final keys = records
@@ -1042,7 +1049,8 @@ class _WeldJournalScreenState extends State<_JournalScreen> {
       if (!mounted || !widget.session.isCurrent || current == null ||
           cut.name != current.name || cut.identity != current.identity ||
           cut.scanRef != current.scanRef || cut.printedSheet != current.printedSheet ||
-          cut.sheetEdited != current.sheetEdited) {
+          cut.sheetEdited != current.sheetEdited ||
+          cut.scanOmissions?.encode() != current.scanOmissions?.encode()) {
         return false;
       }
     }
@@ -1316,10 +1324,10 @@ class _WeldTile extends StatelessWidget {
                         ),
                       ),
                     ),
-                  if (e.notes.isNotEmpty)
+                  if (e.displayNotes.isNotEmpty)
                     Padding(
                       padding: const EdgeInsets.only(top: 2),
-                      child: Text(e.notes,
+                      child: Text(e.displayNotes,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style:

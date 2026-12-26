@@ -9,6 +9,7 @@ import 'pid_legend_index.dart';
 import 'pid_valve_confirmation.dart';
 import 'pid_pipe_verification.dart';
 import 'pid_guide.dart';
+import 'pid_practice.dart';
 import 'pid_photo_reader.dart';
 import 'pid_work_log.dart';
 import 'dart:ui' as ui;
@@ -1785,7 +1786,7 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
         save: save));
   }
 
-  Future<PidPipeFlowMark?> _choosePipeDirection(BuildContext ctx, PipeTrace part) async {
+  Future<PidPipeFlowMark?> _choosePipeDirection(BuildContext ctx, PipeTrace part, {bool compareEnds = false}) async {
     final image = drawing, sheet = project, owner = projectOwner, before = traces;
     if (image == null || sheet == null || owner == null || !owner.isCurrent ||
         sheet.origin == 'dexpi' || part.info.kind != PidKind.pipe ||
@@ -1805,7 +1806,7 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
     return _showProjectDialog<PidPipeFlowMark>(
         context: ctx,
         builder: (_) => PidPipeDirectionView(
-            pipe: part, drawing: image, detail: photo, turns: turns,
+            pipe: part, drawing: image, detail: photo, turns: turns, compareEnds: compareEnds,
             crop: (r, w, h) => sourceCrop(r, width: w, height: h,
                 margin: 0, paddingTop: 0, alignment: Alignment.center),
             suggest: () => readLocalPipeArrow(image, part, before)));
@@ -2052,22 +2053,40 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
     final index = parts.indexOf(start);
     if (image == null || index < 0 || !widget.session.isCurrent) return null;
     final cursor = PidArrowCursor();
+    final source = project;
+    final owner = projectOwner;
     final destination = await _showProjectDialog<PipeTrace>(
         context: ctx, builder: (_) => StatefulBuilder(builder: (dialog, redraw) {
       final snapshot = parts;
-      Future<bool> save(PipeTrace section, PidPipeFlowMark mark) async {
+      Future<bool> save(PipeTrace section, PidPipeFlowMark mark, {bool walking = false}) async {
         if (!dialog.mounted || !identical(snapshot, traces) ||
             !identical(image, drawing) || !widget.session.isCurrent ||
             project?.origin == 'dexpi' || section.info.kind != PidKind.pipe ||
-            section.length <= 0 || section.info.flowMark == null) {
+            section.length <= 0 || (!walking && section.info.flowMark == null)) {
           return false;
         }
         final updated = PidInfo.read({...section.info.toJson(), 'flowMark': mark.json()});
         if (!await _commitPhotoChange(section, updated, snapshot, image: image)) return false;
-        if (dialog.mounted) redraw(() => parts = traces);
+        if (dialog.mounted) {
+          if (walking) cursor.walk = traces[snapshot.indexOf(section)];
+          redraw(() => parts = traces);
+        }
         return true;
       }
+      Future<bool?> review(PipeTrace section) async {
+        if (!dialog.mounted || !identical(snapshot, traces) ||
+            !identical(image, drawing) || !widget.session.isCurrent ||
+            !snapshot.contains(section)) {
+          return false;
+        }
+        final mark = await _choosePipeDirection(dialog, section, compareEnds: true);
+        if (mark == null) return null;
+        return save(section, mark, walking: true);
+      }
       return PidPhotoPathView(
+        sourceSheet: source != null && owner != null && source.origin != 'dexpi'
+            ? (id: source.id, owner: owner) : null,
+        reviewDirection: project?.origin == 'dexpi' ? null : review,
         key: ObjectKey(snapshot), drawing: image, initial: snapshot[index], parts: snapshot, cursor: cursor,
         turns: turns, industry: industry, radius: mesh.radius, bores: mesh.bores,
         allowModel: allowModel, saveArrow: project?.origin == 'dexpi' ? null : save);
@@ -3303,6 +3322,8 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
         : Wrap(spacing: 8, runSpacing: 6, children: sources);
     final duplicateCodes = pidDuplicateCodes(context, recent);
     final activeCode = duplicateCodes[project?.id];
+    final groups = pidComparisonGroups(context, recent, duplicateCodes);
+    final comparable = groups[project?.id];
     final saved = recent.isEmpty ? null : ExpansionTile(
         key: ValueKey(('saved-drawings', d == null)),
         initiallyExpanded: d == null,
@@ -3311,7 +3332,7 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
         children: [
           for (final item in recent.take(3))
             PidSavedDrawingTile(item: item, duplicateCode: duplicateCodes[item['id']],
-                onTap: busy ? null : () => reopen(item['id'] as String)),
+                peers: groups[item['id']], onOpen: busy ? null : reopen),
           if (recent.length > 3)
             TextButton.icon(
               icon: const Icon(Icons.manage_search),
@@ -3371,15 +3392,24 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
                                       child: Column(
                                         crossAxisAlignment: CrossAxisAlignment.start,
                                         children: [
+                                          if(saved==null)...[
+                                            Text(tr('Co jest z czym połączone?', 'What connects to what?'), style:theme.textTheme.titleLarge),
+                                            const SizedBox(height:6),
+                                            Text(tr('P&ID to schemat rur, urządzeń i pomiarów. Pokazuje połączenia i kierunki przepływu. Długości do cięcia znajdziesz na izometrii.',
+                                              'A P&ID shows pipes, equipment, measurements and flow directions. Use the isometric for cut lengths.')),
+                                            const PidPracticeButton(),
+                                            const Divider(height:18),
+                                          ],
                                           upload,
                                           if (saved != null) ...[
                                             const SizedBox(height: 8),
                                             saved,
+                                            const PidPracticeButton(),
                                           ],
                                           TextButton.icon(icon: const Icon(Icons.menu_book_outlined), label: Text(tr('Oznaczenia i nauka P&ID','P&ID symbols and learning')), onPressed: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const PidGuidePage()))),
                                           const SizedBox(height: 12),
-                                          Text(tr('Otwórz arkusz i dotknij oznaczenia, aby zobaczyć jego opis. Dotknij przewodu, aby sprawdzić rozpoznane połączenia.',
-                                              'Open a sheet and tap a mark to read its description. Tap a line to inspect its identified connections.')),
+                                          Text(tr('Sprawdź numer, rewizję i legendę arkusza. Dotknij symbolu, by poznać jego funkcję, lub rury, by prześledzić jej przebieg.',
+                                              'Check the sheet number, revision and legend. Tap a symbol to learn its purpose or a pipe to trace it.')),
                                           const SizedBox(height: 8),
                                           Text(canReadPidPdf
                                               ? tr('PDF wielostronicowy, zdjęcie JPG/PNG lub projekt DEXPI XML',
@@ -3431,15 +3461,34 @@ class _PidWorkspaceState extends State<_PidWorkspace> {
                                       ],
                                     ],
                                   ]),
+                                  if (activeCode != null &&
+                                      _personalTitle != null &&
+                                      _personalTitle != name)
+                                    PidSourceName(name),
                                   if (activeCode != null)
                                     Padding(
                                       padding: const EdgeInsets.only(bottom: 8),
-                                      child: Text(tr(
-                                          '#$activeCode · Sprawdź rewizję na rysunku. Inny arkusz ma tę samą nazwę.',
-                                          '#$activeCode · Check the revision on the drawing. Another sheet has the same title.'),
+                                      child: Text(comparable == null
+                                            ? tr('#$activeCode · Sprawdź rewizję na rysunku. Inny arkusz ma tę samą nazwę.',
+                                                '#$activeCode · Check the revision on the drawing. Another sheet has the same title.')
+                                            : tr('#$activeCode · Sprawdź rewizję na rysunku.',
+                                                '#$activeCode · Check the revision on the drawing.'),
                                         style: theme.textTheme.bodyMedium?.copyWith(
                                             color: theme.colorScheme.primary, fontWeight: FontWeight.w600))),
                                   Wrap(spacing: 8, runSpacing: 6, children: [
+                                        if (comparable != null)
+                                          OutlinedButton.icon(
+                                            key: const Key('pid-active-compare'),
+                                            icon: const Icon(Icons.compare_outlined),
+                                            label: Text(tr('Porównaj zdjęcia (${comparable.length})',
+                                                'Compare photos (${comparable.length})')),
+                                            onPressed: busy ? null : () async {
+                                              final current = project!.id;
+                                              final id = await comparePidSources(context, comparable, current);
+                                              if (!mounted || !widget.session.isCurrent || project?.id != current) return;
+                                              if (id != null && id != current) await reopen(id);
+                                            },
+                                          ),
                                         if (pendingArrows > 0)
                                           OutlinedButton.icon(
                                             key: const Key('pid-sheet-arrows'),

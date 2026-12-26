@@ -1,6 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data' show Uint32List, Int16List;
+import 'dart:typed_data' show BytesBuilder, Uint32List, Int16List;
 import 'dart:math' as math;
 import '../../database/local_record_owner.dart';
 import '../../utils/decimal_parse.dart';
@@ -846,10 +846,42 @@ class PidStore {
   }
 
   static Future<List<Map<String, Object?>>> recent([LocalRecordOwner? owner]) async => (await db(owner)).rawQuery(
-      "SELECT d.id,d.name,d.updated,t.title AS personalTitle FROM "
-      "(SELECT id,name,updated FROM drawings UNION ALL "
-      "SELECT id,name,updated FROM xml_register_files WHERE id LIKE 'register-%') d "
+      "SELECT d.id,d.name,d.updated,d.origin,t.title AS personalTitle FROM "
+      "(SELECT id,name,updated,origin FROM drawings UNION ALL "
+      "SELECT id,name,updated,'register' FROM xml_register_files WHERE id LIKE 'register-%') d "
       "LEFT JOIN personal_titles t ON t.drawing=d.id ORDER BY d.updated DESC, d.id");
+
+  /// Read only the saved raster and its local orientation. Opening a preview
+  /// must not run drawing upgrades, attach an OCR result or touch field marks.
+  static Future<(Uint8List, int)> comparisonImage(
+      String id, LocalRecordOwner owner) async {
+    owner.requireCurrent();
+    final store = await db(owner);
+    return store.transaction((tx) async {
+      // Keep high-resolution photos below Android's cursor window per row.
+      const chunk = 768 * 1024;
+      final data = BytesBuilder(copy: false);
+      var turns = 0;
+      while (true) {
+        owner.requireCurrent();
+        final rows = await tx.rawQuery(
+            'SELECT substr(coalesce(d.detail,d.image),?,?) AS piece, '
+            'v.turns FROM drawings d LEFT JOIN personal_views v '
+            'ON v.drawing=d.id WHERE d.id=? AND d.origin<>?',
+            [data.length + 1, chunk, id, 'dexpi']);
+        owner.requireCurrent();
+        if (rows.isEmpty) throw StateError('Missing source');
+        final piece = rows.single['piece'] as Uint8List?;
+        turns = rows.single['turns'] as int? ?? 0;
+        if (piece == null || piece.isEmpty) break;
+        data.add(piece);
+        if (data.length > 32 * 1024 * 1024) throw const FormatException('size');
+        if (piece.length < chunk) break;
+      }
+      if (data.isEmpty) throw const FormatException('image');
+      return (data.takeBytes(), turns % 4);
+    });
+  }
 
   /// Never rotate or recompute the saved sheet to correct a sideways view.
   static Future<int> turnViewLeft(String id, LocalRecordOwner owner) async {
@@ -1216,7 +1248,7 @@ Future<List<Map>> _detailWords(Uint8List source, int turns, int longEdge) async 
 }
 
 Future<Map?> localWords(Uint8List preview,
-    {bool uprightOnly = false, PidOcrProgress? progress}) async {
+    {bool uprightOnly = false, PidOcrProgress? progress, bool bundledOnly = false}) async {
   if (kIsWeb) return null;
   if (Platform.isAndroid || Platform.isIOS) {
     try {
@@ -1237,6 +1269,7 @@ Future<Map?> localWords(Uint8List preview,
   if (!Platform.isWindows) return null;
   final exe = _windowsOcrWorker;
   if (await exe.exists()) return _bundledWindowsOcr(exe, preview, uprightOnly);
+  if (bundledOnly) return null;
   final temp = await Directory.systemTemp.createTemp('fwp-pid-');
   Process? worker;
   try {

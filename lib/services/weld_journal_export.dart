@@ -219,7 +219,7 @@ WeldJournalRecord weldJournalRecordOf(
       method: e.method,
       welder: e.welder,
       date: e.date,
-      notes: e.notes,
+      notes: e.displayNotes,
       status: e.status,
       weldType: e.weldType,
       fitter: e.fitter,

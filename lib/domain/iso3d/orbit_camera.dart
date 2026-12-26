@@ -50,15 +50,17 @@ class OrbitCamera {
     final seed = _seedAngles(view);
     return OrbitCamera(
       target: scene.centre,
-      yawDeg: seed.yawDeg,
+      yawDeg: view == OrbitCameraPreset.isometric
+          ? scene.drawingYaw ?? seed.yawDeg
+          : seed.yawDeg,
       pitchDeg: seed.pitchDeg,
       distanceMm: scene.spanMm * 1.15,
       preset: view,
     );
   }
 
-  /// Eye direction of the locked isometric view: from +X +Y +Z.
-  static const isometricYawDeg = 135.0;
+  /// Standard piping ISO: E down-right, N up-right and UP vertical.
+  static const isometricYawDeg = 45.0;
   static const isometricPitchDeg = 35.264389682754654;
 
   final PipeSceneVec target;
@@ -112,10 +114,13 @@ class OrbitCamera {
     );
   }
 
-  OrbitCamera zoomBy(double factor, {required double sceneSpanMm}) {
+  OrbitCamera zoomBy(double factor, {required double sceneSpanMm,
+      double? detailSpanMm}) {
     if (!factor.isFinite || factor <= 0) return this;
     final next = (distanceMm / factor).clamp(
-      sceneSpanMm * minDistanceFactor,
+      // A focused branch can be much smaller than the full pipeline.
+      // Keep zoom continuous there, without limiting the way back out.
+      math.min(sceneSpanMm, detailSpanMm ?? sceneSpanMm) * minDistanceFactor,
       sceneSpanMm * maxDistanceFactor,
     );
     return copyWith(distanceMm: next.toDouble());
@@ -127,13 +132,10 @@ class OrbitCamera {
   ({PipeSceneVec right, PipeSceneVec up, PipeSceneVec forward}) get basis {
     switch (preset) {
       case OrbitCameraPreset.isometric:
-        // Z stays vertical. +X and +Y fall 30° from the horizontal.
-        const right = PipeSceneVec(0.7071067811865476, -0.7071067811865476, 0);
-        const up = PipeSceneVec(
-            -0.4082482904638631, -0.4082482904638631, 0.8164965809277261);
-        const forward = PipeSceneVec(
-            0.5773502691896258, 0.5773502691896258, 0.5773502691896258);
-        return (right: right, up: up, forward: forward);
+        // Locked and freely rotated views share a right-handed basis.
+        return copyWith(
+                preset: OrbitCameraPreset.free, pitchDeg: isometricPitchDeg)
+            .basis;
       case OrbitCameraPreset.plan:
         return (
           right: PipeSceneVec.east,
@@ -160,7 +162,7 @@ class OrbitCamera {
         // Eye sits at target + distance * forward.
         final forward =
             PipeSceneVec(sy * cp, -cy * cp, sp).unit ?? PipeSceneVec.east;
-        var right = PipeSceneVec(forward.y, -forward.x, 0).unit;
+        var right = PipeSceneVec(-forward.y, forward.x, 0).unit;
         right ??= PipeSceneVec.east;
         final up = PipeSceneVec(
               right.y * forward.z - right.z * forward.y,
@@ -168,7 +170,7 @@ class OrbitCamera {
               right.x * forward.y - right.y * forward.x,
             ).unit ??
             PipeSceneVec.up;
-        return (right: right, up: up, forward: forward);
+        return (right: right, up: -up, forward: forward);
     }
   }
 
@@ -183,7 +185,9 @@ class OrbitCamera {
     final camX = rel.dot(b.right);
     final camY = rel.dot(b.up);
     final camZ = distanceMm - rel.dot(b.forward);
-    if (camZ <= 1e-6) return null;
+    // Orthographic zoom changes scale, not a near clipping plane. A
+    // foreground valve stays visible even when its depth crosses zero.
+    if (!camZ.isFinite) return null;
     // fit() stores distance = span * 1.15, so the route fills the view and
     // the pipe diameter stays readable. Zoom changes distance and this scale.
     final pxPerMm = math.min(size.width, size.height) *
@@ -205,7 +209,7 @@ class OrbitCamera {
     final pitch =
         preset == OrbitCameraPreset.plan ? maxPitchDeg : seed.pitchDeg;
     return copyWith(
-      yawDeg: seed.yawDeg,
+      yawDeg: isometric ? yawDeg : seed.yawDeg,
       pitchDeg: pitch,
       preset: OrbitCameraPreset.free,
     );

@@ -143,6 +143,55 @@ class WeldEntry {
   final String date;
   final String notes;
 
+  /// Project-local CUT connection (e.g. 1:start or 1:join2).
+  /// 'scan' marks entries emitted directly by the scanner weld plan.
+  final String? cutSlot;
+  final String? cutSegmentId;
+
+  /// A linked pre-v46 row with neither a scan marker nor a known CUT end.
+  /// Its origin cannot be inferred from pipe dimensions or an edited note.
+  final bool unknownCutOrigin;
+
+  /// Historical location, independent of the free text entered by a welder.
+  String? cutLocation({required bool english}) {
+    final slot = cutSlot;
+    if (slot == null) return null;
+    if (slot == 'scan') return english ? 'ISO scan' : 'Skan ISO';
+    final match = _position.firstMatch(slot);
+    if (match == null) return null;
+    final run = 'S${match[1]!.padLeft(2, '0')}';
+    final join = int.tryParse(match[3] ?? '');
+    if (join != null) {
+      return english
+          ? 'CUT · $run · Join pieces $join and ${join + 1}'
+          : 'CUT · $run · Łączenie części $join i ${join + 1}';
+    }
+    final start = match[2] == 'start';
+    final end =
+        english ? (start ? 'Start' : 'End') : (start ? 'Początek' : 'Koniec');
+    return 'CUT · $run · $end';
+  }
+
+  /// Keep the source on the journal card and printout even if someone
+  /// replaces the entire generated note with inspection results.
+  String get displayNotes {
+    final match = _position.firstMatch(cutSlot ?? '');
+    if (match == null) return notes;
+    final run = 'S${match[1]!.padLeft(2, '0')}';
+    if (notes.startsWith('$run ')) return notes;
+    final join = int.tryParse(match[3] ?? '');
+    final place =
+        join == null ? match[2]!.toUpperCase() : '($join|${join + 1})';
+    return ['$run $place', if (notes.trim().isNotEmpty) notes].join(' · ');
+  }
+
+  static final _position = RegExp(r'^([1-9]\d*):(start|end|join([1-9]\d*))$');
+
+  // Read legacy CUT notes once. Keep the original text in SQLite until the
+  // next explicit save and preserve user comments after the old marker.
+  static final _legacySlot =
+      RegExp(r' · CUT-SLOT:([^·: ]+):(\d+:(?:start|end|join\d+))(?=\s|$|·)');
+
   /// [WeldStatus] value (legacy databases may hold others).
   final String status;
 
@@ -221,6 +270,9 @@ class WeldEntry {
     required this.welder,
     required this.date,
     required this.notes,
+    this.cutSlot,
+    this.cutSegmentId,
+    this.unknownCutOrigin = false,
     required this.status,
     this.weldType = 'MANUAL',
     this.fitter = '',
@@ -280,8 +332,8 @@ class WeldEntry {
   bool get isExamined => ndt.values.any((n) => n.hasResult);
 
   /// RT or UT has a recorded result.
-  bool get isVolumetricExamined => ndt.entries
-      .any((e) => e.key.isVolumetric && e.value.hasResult);
+  bool get isVolumetricExamined =>
+      ndt.entries.any((e) => e.key.isVolumetric && e.value.hasResult);
 
   Map<String, Object?> toRow() => {
         'id': id,
@@ -296,6 +348,10 @@ class WeldEntry {
         'welder': welder,
         'date': date,
         'notes': notes,
+        // NULL identifies pre-v46 rows. A new manual note must never be
+        // interpreted as an old import tag after reloading the project.
+        'cut_slot': cutSlot ?? (unknownCutOrigin ? null : ''),
+        'cut_segment_id': cutSegmentId,
         'status': status,
         'weld_type': weldType,
         'fitter': fitter,
@@ -342,6 +398,21 @@ class WeldEntry {
 
   static WeldEntry fromRow(Map<String, Object?> r) {
     final pwht = r['pwht_required'];
+    var notes = _s(r['notes']);
+    final project = r['project_id'] as String?;
+    var slot = r['cut_slot'] as String?;
+    if (project != null && slot == null) {
+      if (notes.startsWith('Ze skanu ISO · ') || notes == 'Ze skanu ISO') {
+        slot = 'scan';
+      } else if (notes.contains('Z trasy CUT · ') ||
+          notes.contains('From CUT route · ')) {
+        final marker = _legacySlot.firstMatch(notes);
+        if (marker != null && marker.group(1) == project) {
+          slot = marker.group(2);
+          notes = notes.replaceRange(marker.start, marker.end, '');
+        }
+      }
+    }
     return WeldEntry(
       id: r['id'] as String,
       weldNo: _s(r['weld_no']),
@@ -355,7 +426,11 @@ class WeldEntry {
       method: (r['method'] as String?) ?? 'TIG',
       welder: _s(r['welder']),
       date: _s(r['date']),
-      notes: _s(r['notes']),
+      notes: notes,
+      cutSlot: slot == '' ? null : slot,
+      unknownCutOrigin:
+          project != null && slot == null && r.containsKey('cut_slot'),
+      cutSegmentId: r['cut_segment_id'] as String?,
       status: (r['status'] as String?) ?? WeldStatus.pending,
       weldType: (r['weld_type'] as String?) ?? 'MANUAL',
       fitter: _s(r['fitter']),
@@ -459,64 +534,70 @@ class WeldEntry {
     Map<NdtMethod, WeldNdt>? ndt,
     Object? deletedAt = _keep,
     List<WeldRepair>? repairs,
-  }) =>
-      WeldEntry(
-        id: id ?? this.id,
-        weldNo: weldNo ?? this.weldNo,
-        projectName: projectName ?? this.projectName,
-        projectId: identical(projectId, _keep)
-            ? this.projectId
-            : projectId as String?,
-        pipeName: pipeName ?? this.pipeName,
-        isoDrawing: isoDrawing ?? this.isoDrawing,
-        isoRev: isoRev ?? this.isoRev,
-        spool: spool ?? this.spool,
-        testPackage: testPackage ?? this.testPackage,
-        jointType: jointType ?? this.jointType,
-        shopField: shopField ?? this.shopField,
-        position: position ?? this.position,
-        material: material ?? this.material,
-        od: od ?? this.od,
-        headerOd: (jointType ?? this.jointType) == WeldJointType.branch
-            ? headerOd ?? this.headerOd : '',
-        t: t ?? this.t,
-        method: method ?? this.method,
-        welder: welder ?? this.welder,
-        rootWelder: rootWelder ?? this.rootWelder,
-        capWelder: capWelder ?? this.capWelder,
-        date: date ?? this.date,
-        notes: notes ?? this.notes,
-        status: status ?? this.status,
-        weldType: weldType ?? this.weldType,
-        fitter: fitter ?? this.fitter,
-        heatNo1: heatNo1 ?? this.heatNo1,
-        heatNo2: heatNo2 ?? this.heatNo2,
-        fillerClass: fillerClass ?? this.fillerClass,
-        fillerBatch: fillerBatch ?? this.fillerBatch,
-        preheatC: preheatC ?? this.preheatC,
-        interpassC: interpassC ?? this.interpassC,
-        heatInput: heatInput ?? this.heatInput,
-        rootBacking: rootBacking ?? this.rootBacking,
-        metalTransfer: metalTransfer ?? this.metalTransfer,
-        productForm: productForm ?? this.productForm,
-        couponRef: couponRef ?? this.couponRef,
-        couponId:
-            identical(couponId, _keep) ? this.couponId : couponId as String?,
-        exam: exam ?? this.exam,
-        wpsRef: wpsRef ?? this.wpsRef,
-        wpsId: identical(wpsId, _keep) ? this.wpsId : wpsId as String?,
-        pwhtRequired: identical(pwhtRequired, _keep)
-            ? this.pwhtRequired
-            : pwhtRequired as bool?,
-        pwhtChart: pwhtChart ?? this.pwhtChart,
-        hardness: hardness ?? this.hardness,
-        inspector: inspector ?? this.inspector,
-        inspectedAt: inspectedAt ?? this.inspectedAt,
-        ndt: ndt ?? this.ndt,
-        deletedAt:
-            identical(deletedAt, _keep) ? this.deletedAt : deletedAt as int?,
-        repairs: repairs ?? this.repairs,
-      );
+  }) {
+    final sameSource = (id == null || id == this.id) &&
+        (identical(projectId, _keep) || projectId == this.projectId);
+    return WeldEntry(
+      id: id ?? this.id,
+      weldNo: weldNo ?? this.weldNo,
+      projectName: projectName ?? this.projectName,
+      projectId:
+          identical(projectId, _keep) ? this.projectId : projectId as String?,
+      pipeName: pipeName ?? this.pipeName,
+      isoDrawing: isoDrawing ?? this.isoDrawing,
+      isoRev: isoRev ?? this.isoRev,
+      spool: spool ?? this.spool,
+      testPackage: testPackage ?? this.testPackage,
+      jointType: jointType ?? this.jointType,
+      shopField: shopField ?? this.shopField,
+      position: position ?? this.position,
+      material: material ?? this.material,
+      od: od ?? this.od,
+      headerOd: (jointType ?? this.jointType) == WeldJointType.branch
+          ? headerOd ?? this.headerOd
+          : '',
+      t: t ?? this.t,
+      method: method ?? this.method,
+      welder: welder ?? this.welder,
+      rootWelder: rootWelder ?? this.rootWelder,
+      capWelder: capWelder ?? this.capWelder,
+      date: date ?? this.date,
+      notes: notes ?? this.notes,
+      cutSlot: sameSource ? cutSlot : null,
+      unknownCutOrigin: sameSource && unknownCutOrigin,
+      cutSegmentId: sameSource ? cutSegmentId : null,
+      status: status ?? this.status,
+      weldType: weldType ?? this.weldType,
+      fitter: fitter ?? this.fitter,
+      heatNo1: heatNo1 ?? this.heatNo1,
+      heatNo2: heatNo2 ?? this.heatNo2,
+      fillerClass: fillerClass ?? this.fillerClass,
+      fillerBatch: fillerBatch ?? this.fillerBatch,
+      preheatC: preheatC ?? this.preheatC,
+      interpassC: interpassC ?? this.interpassC,
+      heatInput: heatInput ?? this.heatInput,
+      rootBacking: rootBacking ?? this.rootBacking,
+      metalTransfer: metalTransfer ?? this.metalTransfer,
+      productForm: productForm ?? this.productForm,
+      couponRef: couponRef ?? this.couponRef,
+      couponId:
+          identical(couponId, _keep) ? this.couponId : couponId as String?,
+      exam: exam ?? this.exam,
+      wpsRef: wpsRef ?? this.wpsRef,
+      wpsId: identical(wpsId, _keep) ? this.wpsId : wpsId as String?,
+      pwhtRequired: identical(pwhtRequired, _keep)
+          ? this.pwhtRequired
+          : pwhtRequired as bool?,
+      pwhtChart: pwhtChart ?? this.pwhtChart,
+      hardness: hardness ?? this.hardness,
+      inspector: inspector ?? this.inspector,
+      inspectedAt: inspectedAt ?? this.inspectedAt,
+      ndt: ndt ?? this.ndt,
+      deletedAt:
+          identical(deletedAt, _keep) ? this.deletedAt : deletedAt as int?,
+      repairs: repairs ?? this.repairs,
+    );
+  }
 }
 
 /// Keys of [WeldEntry.auditFields], i.e. every field the history log tracks,

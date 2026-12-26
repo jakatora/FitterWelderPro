@@ -634,7 +634,7 @@ class _SearchField extends StatelessWidget {
         hintStyle: const TextStyle(color: kTextSec),
         hintText: MediaQuery.textScalerOf(context).scale(18) >= 24
             ? context.tr(pl: 'Szukaj', en: 'Search')
-            : context.tr(pl: 'Np. ile waży rura?', en: 'E.g. how much does a pipe weigh?'),
+            : context.tr(pl: 'Np. ile waży rura?', en: 'E.g. pipe weight'),
         prefixIcon: const Icon(Icons.search, color: kTextSec),
         suffixIcon: hasText
             ? IconButton(

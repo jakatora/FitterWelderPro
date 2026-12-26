@@ -23,8 +23,9 @@ class IsoPdfExport {
     required List<String> cutListLines,
     required List<IsoMaterialRow> bom,
     List<List<String>> routeRuns = const [],
-    Map<String, int> marks = const {},
+    List<String> marks = const [],
     bool english = false,
+    String? incompleteNotice,
     Rect? sharePositionOrigin,
     bool Function()? canDeliver,
   }) async {
@@ -37,6 +38,7 @@ class IsoPdfExport {
       routeRuns: routeRuns,
       marks: marks,
       english: english,
+      incompleteNotice: incompleteNotice,
       generatedAt: now,
     );
     final stem =
@@ -57,8 +59,9 @@ class IsoPdfExport {
     required List<String> cutListLines,
     required List<IsoMaterialRow> bom,
     List<List<String>> routeRuns = const [],
-    Map<String, int> marks = const {},
+    List<String> marks = const [],
     bool english = false,
+    String? incompleteNotice,
     DateTime? generatedAt,
   }) async {
     final title = english ? 'Isometric drawing' : 'Rysunek izometryczny';
@@ -90,6 +93,18 @@ class IsoPdfExport {
           bom.length +
           routeRuns.fold<int>(0, (count, run) => count + run.length) +
           marks.length,
+      header: incompleteNotice == null ? null : (ctx) => pw.Container(
+        width: double.infinity,
+        margin: const pw.EdgeInsets.only(bottom: 8),
+        padding: const pw.EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        decoration: pw.BoxDecoration(
+          color: PdfColor.fromHex('#FFF3E5'),
+          border: pw.Border.all(color: PdfColor.fromHex('#A84C12')),
+        ),
+        child: pw.Text(incompleteNotice,
+            style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold,
+                color: PdfColor.fromHex('#7F3208'))),
+      ),
       footer: (ctx) => pw.Container(
         margin: const pw.EdgeInsets.only(top: 9),
         padding: const pw.EdgeInsets.only(top: 5),
@@ -183,12 +198,13 @@ class IsoPdfExport {
           ),
         ],
         if (marks.isNotEmpty) ...[
-          pw.NewPage(freeSpace: 48),
+          pw.NewPage(freeSpace: 98),
           pw.SizedBox(height: 10),
           pw.Text(english ? 'Welds and drawing marks' : 'Spoiny i oznaczenia',
               style: heading),
-          for (final mark in marks.entries)
-            pw.Text('${mark.key} · ${mark.value}'),
+          pw.SizedBox(height: 4),
+          for (final line in marks)
+            pw.Text(line, style: pw.TextStyle(fontSize: 10)),
         ],
         if (routeRuns.isNotEmpty) ...[
           pw.NewPage(freeSpace: 48),

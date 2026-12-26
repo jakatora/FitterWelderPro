@@ -517,6 +517,18 @@ class _SettingsState extends _SessionPage<CommunityNotificationSettings> {
   }
 
   bool updatingPush = false;
+  Future<void> retryRegistration() async {
+    if (!sessionCurrent || updatingPush || !CommunityPush.instance.needsSync) return;
+    setState(() => updatingPush = true);
+    try {
+      await CommunityPush.instance.restore();
+    } catch (_) {
+      // The persistent retry control stays visible if registration failed.
+    } finally {
+      if (sessionCurrent) setState(() => updatingPush = false);
+    }
+  }
+
   Future<void> changePush(bool enable) async {
     if (!sessionCurrent) return;
     setState(() => updatingPush = true);
@@ -594,6 +606,22 @@ class _SettingsState extends _SessionPage<CommunityNotificationSettings> {
                               value: push.enabled,
                               onChanged: updatingPush || push.pendingRemoval ? null : changePush),
                           if (updatingPush) const LinearProgressIndicator(),
+                          if (push.needsSync && !updatingPush) ...[
+                            Semantics(
+                              liveRegion: true,
+                              child: Text(tr(
+                                pl: 'Brak potwierdzenia z serwera. Powiadomienia mogą nie docierać na ten telefon.',
+                                en: 'The server has not confirmed this device. You may miss notifications.',
+                              )),
+                            ),
+                            const SizedBox(height: 8),
+                            OutlinedButton.icon(
+                              key: const Key('push-register-retry'),
+                              onPressed: retryRegistration,
+                              icon: const Icon(Icons.refresh),
+                              label: Text(tr(pl: 'Ponów połączenie', en: 'Retry connection')),
+                            ),
+                          ],
                           if (push.pendingRemoval && !updatingPush) ...[
                             Padding(
                               padding: const EdgeInsets.only(bottom: 8),

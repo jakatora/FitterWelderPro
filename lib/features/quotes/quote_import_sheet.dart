@@ -10,6 +10,7 @@ import 'dart:convert';
 
 import '../../widgets/account_session_popup.dart';
 import '../../widgets/workshop_app_bar.dart';
+import '../../widgets/scan_import_notice.dart';
 import '../../widgets/workspace_body.dart';
 import 'package:flutter/material.dart';
 import '../../widgets/workshop_calculation.dart';
@@ -879,6 +880,8 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
       subtitle: Text(
         [
           if (_page(p.printedSheet, p.sheetEdited) case final value?) value,
+          if (p.scanOmissions case final skipped?)
+            skipped.description(english: _en, compact: true),
           _date(p.updatedAt),
           if(item.review?.changed == true)
             context.tr(pl:'zmiana w CUT', en:'CUT changed')
@@ -922,6 +925,10 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
     InputDecoration dec(String l) => InputDecoration(
         labelText: l, isDense: true, border: const OutlineInputBorder());
     return [
+      if (p.scanOmissions case final skipped?) ...[
+        ScanImportNotice(omissions: skipped),
+        const SizedBox(height: 8),
+      ],
       Padding(
         padding: const EdgeInsets.only(bottom: 10),
         child: Text(
@@ -1127,12 +1134,12 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
       context.tr(
           pl: 'Koniec kształtki bez odcinka rury po drugiej stronie — do '
               'sprawdzenia, nie do ceny. Dwie różne kształtki spawane wprost '
-              'do siebie (np. kolano 90° → kolano 45°) projekt pokazuje jako '
+              'do siebie (np. kolano 90° z kolanem 45°) projekt pokazuje jako '
               'dwa wolne końce, choć to jedna spoina — ten licznik może być '
               'zawyżony.',
           en: 'A fitting end with no pipe piece on the other side — to check, '
               'not priced. Two different fittings welded straight together '
-              '(e.g. 90° elbow → 45° elbow) show up as two free ends though '
+              '(e.g. 90° elbow to a 45° elbow) show up as two free ends though '
               'it is one weld — that count may be too high.'),
       context.tr(
           pl: 'Odcinek dłuższy niż sztanga — doczołowa rura–rura na każdy '
@@ -1797,7 +1804,11 @@ class _QuoteImportSheetState extends State<QuoteImportSheet> {
         Padding(
           padding: const EdgeInsets.only(bottom: 8),
           child: Text(
-            _scan != null && plan.groups.isEmpty
+            _cut != null && plan.groups.isEmpty
+                ? context.tr(
+                    pl: 'Brak nowych spoin gotowych do wyceny.',
+                    en: 'No new welds are ready to quote.')
+                : _scan != null && plan.groups.isEmpty
                 ? context.tr(
                     pl: 'Brak spoin gotowych do wyceny.',
                     en: 'No welds are ready to quote.')

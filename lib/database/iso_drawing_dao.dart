@@ -16,6 +16,7 @@ import 'package:sqflite/sqflite.dart';
 
 import '../services/heat_photo_storage.dart';
 import 'db.dart';
+import 'iso_scan_dao.dart' show ScanCutDraft;
 import 'local_record_owner.dart';
 
 /// One stored sketch.
@@ -139,6 +140,22 @@ class IsoDrawingDao {
               hasSitePhoto: r['has_photo'] == 1,
             ))
         .toList();
+  }
+
+  /// A scan always creates a separate drawing. Check its source in the
+  /// very same transaction so a second open editor cannot race this save.
+  Future<void> insertFromScan(IsoDrawingRecord r, ScanCutDraft source) async {
+    final owner = await _owner();
+    final db = await AppDatabase.get();
+    owner.requireCurrent();
+    await db.transaction((txn) async {
+      owner.requireCurrent();
+      await source.check(txn, owner);
+      await txn.insert(table, {...r.toRow(), 'owner_scope': owner.key},
+          conflictAlgorithm: ConflictAlgorithm.abort);
+      owner.requireCurrent();
+    });
+    owner.requireCurrent();
   }
 
   /// Inserts [r], or updates the stored sketch with the same id while

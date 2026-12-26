@@ -90,7 +90,7 @@ class _PipeLocatorState extends State<_PipeLocator> {
 
 class _LocatedPipeActions extends StatelessWidget {
   const _LocatedPipeActions(
-      {required this.label, required this.progress, required this.onEdit, required this.onFit});
+      {super.key, required this.label, required this.progress, required this.onEdit, required this.onFit});
   final IsoPipeProgress? progress;
   final String label;
   final VoidCallback onEdit, onFit;
@@ -124,11 +124,10 @@ class _LocatedPipeActions extends StatelessWidget {
 }
 
 class _LocatedPipeHighlight extends CustomPainter {
-  const _LocatedPipeHighlight(this.pipe, this.offset, this.scale, this.label);
+  const _LocatedPipeHighlight(this.pipe, this.offset, this.scale);
   final _Seg pipe;
   final Offset offset;
   final double scale;
-  final String label;
   @override
   void paint(Canvas canvas, Size size) {
     final a = offset + pipe.a * scale, b = offset + pipe.b * scale;
@@ -145,38 +144,13 @@ class _LocatedPipeHighlight extends CustomPainter {
       ..strokeWidth = 2.5;
     canvas.drawCircle(a, 9, ring);
     canvas.drawCircle(b, 9, ring);
-    final text = TextPainter(
-        text: TextSpan(
-            text: label,
-            style: const TextStyle(
-                fontFamily: kWorkshopFontFamily,
-                fontSize: 14,
-                fontWeight: FontWeight.bold,
-                color: Colors.white)),
-        textDirection: TextDirection.ltr)
-      ..layout();
-    // The axis and dimension chips occupy the middle of the pipe. Place
-    // the locator along the first third, to the side of the axis chip.
-    final delta = b - a;
-    final length = delta.distance;
-    final normal = length == 0 ? const Offset(0, 1)
-        : Offset(-delta.dy, delta.dx) / length;
-    final side = pipe.calc == null ? 1.0 : -1.0;
-    final centre = length > 150
-        ? Offset.lerp(a, b, .26)! + normal * (side * 20)
-        : Offset.lerp(a, b, .5)! + normal * (side * (15 * scale + 28));
-    final box = Rect.fromCenter(
-        center: centre, width: text.width + 14, height: text.height + 5);
-    canvas.drawRRect(RRect.fromRectAndRadius(box, const Radius.circular(5)),
-        Paint()..color = kGold);
-    text.paint(canvas, centre - Offset(text.width / 2, text.height / 2));
-    text.dispose();
+    // The existing axis label and dock already identify the run.
+    // A second floating label would cover the direction on a short pipe.
   }
 
   @override
   bool shouldRepaint(_LocatedPipeHighlight old) =>
       pipe != old.pipe ||
       offset != old.offset ||
-      scale != old.scale ||
-      label != old.label;
+      scale != old.scale;
 }

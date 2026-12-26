@@ -53,8 +53,9 @@ class _PidFocusViewState extends State<PidFocusView> {
     }
     return rows
       ..sort((a, b) {
-        if ((a.existing == null) != (b.existing == null))
+        if ((a.existing == null) != (b.existing == null)) {
           return a.existing == null ? -1 : 1;
+        }
         final y = a.part.info.evidence!.center.dy
             .compareTo(b.part.info.evidence!.center.dy);
         return y != 0 ? y : a.part.x1.compareTo(b.part.x1);

@@ -3,24 +3,32 @@ import '../../widgets/account_session_popup.dart';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../../i18n/app_language.dart';
+import 'pid_junction_lesson.dart';
 import 'pid_connection_view.dart' show PidConnectionMap, PidPathModel;
 import 'pid_info.dart';
 import 'pid_location.dart';
+import '../../database/local_record_owner.dart';
+import 'pid_line_sheets.dart';
+import 'pid_walk_legend.dart';
 import 'pid_arrow_review.dart';
 import 'pid_mesh.dart';
 import 'pid_photo_path.dart';
 import 'pid_pipe_flow_mark.dart';
 import 'pid_reader.dart';
 
+part 'pid_path_walk.dart';
+
 /// Shared only by successive snapshots of one open pipe path.
 class PidArrowCursor {
-  PipeTrace? next;
+  PipeTrace? next, walk;
   bool keptUnknown = false;
 }
 
 class PidPhotoPathView extends StatefulWidget {
   const PidPhotoPathView({super.key,required this.initial,required this.drawing,required this.parts,
-    required this.industry,required this.radius,required this.bores,required this.turns, this.allowModel = true, this.saveArrow, this.cursor});
+    required this.industry,required this.radius,required this.bores,required this.turns, this.allowModel = true, this.saveArrow, this.cursor, this.reviewDirection, this.sourceSheet});
+  final ({String id, LocalRecordOwner owner})? sourceSheet;
+  final Future<bool?> Function(PipeTrace)? reviewDirection;
   final PidArrowCursor? cursor;
   final Future<bool> Function(PipeTrace, PidPipeFlowMark)? saveArrow;
   final bool allowModel;
@@ -69,6 +77,12 @@ class _PidPhotoPathViewState extends State<PidPhotoPathView> {
   @override
   void initState() {
     super.initState();
+    final lastStep = widget.cursor?.walk;
+    widget.cursor?.walk = null;
+    if (lastStep != null && !path.ends.any((e) => e.reason == PidPathBreak.arrows)) {
+      final index = ordered.indexOf(lastStep);
+      if (index >= 0) walking = index;
+    }
     final pending = widget.cursor?.next;
     widget.cursor?.next = null;
     // The correction might split the path. Do not follow a mark across a
@@ -84,6 +98,37 @@ class _PidPhotoPathViewState extends State<PidPhotoPathView> {
     }
   }
 
+  int? walking;
+  bool checking = false, failed = false;
+
+  Future<void> checkDirection(PipeTrace pipe) async {
+    if (checking) return;
+    final review = widget.reviewDirection;
+    if (review == null) return;
+    setState(() {
+      checking = true;
+      failed = false;
+    });
+    bool? result;
+    try {
+      result = await review(pipe);
+    } catch (_) {
+      result = false;
+    }
+    if (!mounted) return;
+    setState(() {
+      checking = false;
+      failed = result == false;
+    });
+  }
+
+  bool originalOnly = false;
+  void walkTo(int index) => setState(() {
+    walking = index;
+    failed = false;
+    originalOnly = false;
+  });
+  final _stopActions = GlobalKey();
   int? selected;
   String tr(String pl,String en)=>context.tr(pl:pl,en:en);
   bool get pl=>context.language==AppLanguage.pl;
@@ -143,11 +188,15 @@ class _PidPhotoPathViewState extends State<PidPhotoPathView> {
   final _comparison = GlobalKey();
 
   void selectEnd(int index) {
-    setState(() => selected = index);
-    if (model || path.ends[index].nearby.isEmpty) return;
+    final fromWalk = walking != null;
+    setState(() {
+      walking = null;
+      selected = index;
+    });
+    if (model || (!fromWalk && path.ends[index].nearby.isEmpty)) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || selected != index) return;
-      final target = _comparison.currentContext;
+      final target = _comparison.currentContext ?? _stopActions.currentContext;
       if (target != null) {
         Scrollable.ensureVisible(target, alignment: .5,
             duration: const Duration(milliseconds: 220), curve: Curves.easeOut);
@@ -459,6 +508,12 @@ class _PidPhotoPathViewState extends State<PidPhotoPathView> {
     final conflict = conflictIndex >= 0;
     final marks=path.strokes.where((p)=>p.info.flowMark?.visible==true).length;
     final active = reviewing;
+    final step = walking;
+    final overview = active == null && step == null;
+    void back() => setState(() {
+      walking = null;
+      reviewing = null;
+    });
     final info = widget.initial.info;
     final verified = path.strokes.every((p) => !p.info.needsReview &&
         p.info.route.isNotEmpty && !p.info.localRoute &&
@@ -469,11 +524,11 @@ class _PidPhotoPathViewState extends State<PidPhotoPathView> {
         info.tag.isNotEmpty ? info.tag : info.routeLabel(pl),
       if (info.dn.isNotEmpty && info.dnOrigin != 'conflict') 'DN ${info.dn}',
     ].where((s) => s.isNotEmpty).join(' ');
-    final map = active != null ? _pointMap(active) : model?PidPathModel(startInPerspective:true,mesh:mesh,pins:pins,current:current,frame:frame,turns:widget.turns,pl:pl,select:pick):
+    final map = step != null ? _walkMap(step) : active != null ? _pointMap(active) : model?PidPathModel(startInPerspective:true,mesh:mesh,pins:pins,current:current,frame:frame,turns:widget.turns,pl:pl,select:pick):
         end != null && end.disputed.isNotEmpty ? _arrowMap(end, current) :
         PidConnectionMap(drawing:widget.drawing,turns:widget.turns,current:current,parts:pins,strokes:path.strokes,
             arrows:const [],emphasized:end==null?const []:path.to(end),frame:frame,go:pick,name:describe);
-    final list = active != null ? _pointActions(active) : SingleChildScrollView(padding:const EdgeInsets.fromLTRB(16,16,16,20),
+    final list = step != null ? _walkPanel(step,conflict) : active != null ? _pointActions(active) : SingleChildScrollView(padding:const EdgeInsets.fromLTRB(16,16,16,20),
         child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
       Text(title,style:Theme.of(context).textTheme.titleLarge),
       if (info.tag.trim().isNotEmpty)
@@ -502,6 +557,13 @@ class _PidPhotoPathViewState extends State<PidPhotoPathView> {
         Text(tr('Zaznaczone odcinki · ${path.strokes.length}', 'Highlighted sections · ${path.strokes.length}'))
       else
         Text(tr('Odcinki rur · ${path.strokes.length}    Strzałki · $marks','Pipe sections · ${path.strokes.length}    Arrows · $marks')),
+      if (!model && ordered.isNotEmpty)
+        Padding(padding:const EdgeInsets.only(top:8),child:FilledButton.tonalIcon(
+          key:const ValueKey('pid-path-start'),
+          icon:const Icon(Icons.route_outlined),
+          label:Text(tr('Krok po kroku','Step by step')),
+          onPressed:()=>walkTo(math.max(0, ordered.indexOf(end?.last ?? widget.initial))),
+        )),
       if (unclear.length > 1)
         Padding(
           padding: const EdgeInsets.only(top: 8),
@@ -571,7 +633,7 @@ class _PidPhotoPathViewState extends State<PidPhotoPathView> {
         }),
       if(i == n && end!=null)...[
         if (end.nearby.isNotEmpty && !model) KeyedSubtree(key:_comparison,child:compare(end))
-        else const Divider(),
+        else Divider(key:_stopActions),
         if(end.component!=null) FilledButton.tonalIcon(key:const ValueKey('photo-path-open-part'),
           onPressed:()=>Navigator.pop(context,end.component),icon:const Icon(Icons.info_outline),
           label:Text(tr('Otwórz kartę elementu','Open component card'))),
@@ -582,16 +644,21 @@ class _PidPhotoPathViewState extends State<PidPhotoPathView> {
       ]
     ]));
     return PopScope(
-      canPop: active == null,
+      canPop: overview,
       onPopInvokedWithResult: (popped, _) {
-        if (!popped && reviewing != null) setState(() => reviewing = null);
+        if (!popped && !overview) back();
       },
       child: Dialog.fullscreen(child:Scaffold(appBar: workshopAppBar(context,
-      leading: active == null ? const CloseButton() : BackButton(onPressed: () => setState(() => reviewing = null)),
-      title:Text(active == null ? tr('Przebieg rury','Pipe path') :
+      leading: overview ? const CloseButton() : BackButton(onPressed: back),
+      title:Text(step != null ? tr('Krok po kroku','Step by step') : active == null ? tr('Przebieg rury','Pipe path') :
           reviewingManual ? tr('Wpisane kierunki', 'Recorded directions') :
           tr('Nieczytelne strzałki','Unreadable arrows')),actions:[
-        if (active == null && widget.allowModel) TextButton.icon(key:const ValueKey('photo-path-mode'),onPressed:()=>setState(()=>model=!model),
+        if (step != null) IconButton(
+          key: const ValueKey('pid-path-original'),
+          tooltip: originalOnly ? tr('Pokaż zaznaczenie','Show highlight') : tr('Pokaż oryginał','Show original'),
+          icon:Icon(originalOnly ? Icons.visibility_off_outlined : Icons.visibility_outlined),
+          onPressed:()=>setState(()=> originalOnly = !originalOnly)),
+        if (overview && widget.allowModel) TextButton.icon(key:const ValueKey('photo-path-mode'),onPressed:()=>setState(()=>model=!model),
             icon:Icon(model?Icons.map_outlined:Icons.view_in_ar_outlined),label:Text(model?tr('Rysunek','Drawing'):'3D'))]),
       body:SafeArea(child:LayoutBuilder(builder:(ctx,box){
         if(box.maxWidth >= 720 && box.maxWidth > box.maxHeight || box.maxWidth>=550 && box.maxHeight<430){

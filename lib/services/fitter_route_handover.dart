@@ -11,10 +11,12 @@
 /// skończonego OD / ścianki nie trafiają ani do wyceny, ani do dziennika.
 library;
 
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:uuid/uuid.dart';
 
 import '../data/pipe_schedules.dart';
 import '../database/iso_scan_dao.dart';
+import '../database/local_record_owner.dart';
 import '../database/weld_journal_dao.dart';
 import '../database/weld_quote_dao.dart';
 import '../domain/quotes/quote_calculator.dart';
@@ -23,15 +25,12 @@ import '../domain/quotes/weld_quote.dart';
 import '../domain/weld_journal/weld_entry.dart';
 import '../domain/weld_journal/weld_numbering.dart';
 import '../models/project.dart';
+import '../models/segment.dart';
 import 'cut_quote_import.dart';
 import 'iso_scanner_ai.dart';
 import 'quote_settings.dart';
 import 'scan_outputs.dart';
 import 'scan_quote_import.dart';
-
-/// Znacznik w uwagach wpisu dziennika — ponowny import tej samej trasy
-/// pomija slot, który już jest w dzienniku tego projektu.
-const String kCutJournalSlotPrefix = 'CUT-SLOT:';
 
 /// Wynik przygotowania wyceny z trasy montera.
 class FitterQuoteHandover {
@@ -54,20 +53,57 @@ class FitterQuoteHandover {
   bool get isEmpty => weldCount <= 0;
 }
 
+class CutJournalChanged implements Exception {
+  const CutJournalChanged();
+}
+
 /// Plan wstępnych wpisów dziennika z projektu CUT.
 class FitterJournalPlan {
-  const FitterJournalPlan({
-    required this.toInsert,
+  const FitterJournalPlan._({
+    required this.candidates,
     required this.skippedDuplicates,
     required this.skippedIncomplete,
-  });
+    this.unknownOrigins = const [],
+    this.english = false,
+    this.sourceStamp,
+    List<WeldEntry>? selected,
+  }) : _selected = selected;
 
-  final List<WeldEntry> toInsert;
+  final List<WeldEntry> candidates;
+  final List<WeldEntry> unknownOrigins;
+  final List<WeldEntry>? _selected;
   final int skippedDuplicates;
   final int skippedIncomplete;
+  final bool english;
+  final String? sourceStamp;
+
+  bool get requiresReview =>
+      candidates.isNotEmpty && unknownOrigins.isNotEmpty && _selected == null;
+
+  List<WeldEntry> get toInsert =>
+      _selected ?? (requiresReview ? const [] : candidates);
 
   int get added => toInsert.length;
-  int get skipped => skippedDuplicates + skippedIncomplete;
+  int get skipped =>
+      skippedDuplicates + skippedIncomplete + candidates.length - added;
+
+  /// Only explicitly selected, previously displayed ends may be added.
+  /// No historical weld is relinked, overwritten or renumbered.
+  FitterJournalPlan selectMissing(Set<String> ids) {
+    final selected = candidates.where((e) => ids.contains(e.id)).toList();
+    if (!requiresReview || ids.isEmpty || selected.length != ids.length) {
+      throw ArgumentError('Select missing welds from the current review');
+    }
+    return FitterJournalPlan._(
+      candidates: candidates,
+      unknownOrigins: unknownOrigins,
+      skippedDuplicates: skippedDuplicates,
+      skippedIncomplete: skippedIncomplete,
+      english: english,
+      sourceStamp: sourceStamp,
+      selected: List.unmodifiable(selected),
+    );
+  }
 }
 
 /// DN z katalogu rur, gdy OD zgadza się z wierszem (±0,05 mm). Inaczej null
@@ -91,17 +127,11 @@ String formatJournalMm(double? value) {
 bool _finiteSize(double? od, double? wall) =>
     od != null && wall != null && od.isFinite && wall.isFinite && od > 0 && wall > 0 && wall < od / 2;
 
-String cutJournalSlotNote(String projectId, String slot) =>
-    '$kCutJournalSlotPrefix$projectId:$slot';
-
 String? cutJournalSlotOf(WeldEntry entry) {
-  for (final part in entry.notes.split('·')) {
-    final text = part.trim();
-    if (text.startsWith(kCutJournalSlotPrefix)) {
-      return text.substring(kCutJournalSlotPrefix.length);
-    }
-  }
-  return null;
+  final slot = entry.cutSlot;
+  final project = entry.projectId;
+  if (project == null || slot == null || slot == 'scan') return null;
+  return '$project:$slot';
 }
 
 QuoteMaterial quoteMaterialForProject(Project project, QuoteSettings settings) {
@@ -340,15 +370,10 @@ FitterQuoteHandover? quoteHandoverFromScan(
   );
 }
 
-bool _journalable(ImportWeld weld) {
-  if (weld.skip == ImportSkipReason.openPort ||
-      weld.skip == ImportSkipReason.repeatedNumber ||
-      weld.skip == ImportSkipReason.noSize ||
-      weld.skip == ImportSkipReason.badSize) {
-    return false;
-  }
-  return _finiteSize(weld.odMm, weld.wallMm);
-}
+// An unknown valve or flange connection may have no weld at all.
+// Only transfer confirmed connection points, including bar joins.
+bool _journalable(ImportWeld weld) =>
+    weld.skip == null && _finiteSize(weld.odMm, weld.wallMm);
 
 String _slotOf(ImportWeld weld) {
   final slot = weld.cutSlot?.trim() ?? '';
@@ -356,54 +381,75 @@ String _slotOf(ImportWeld weld) {
   return 'ref:${weld.ref.trim()}';
 }
 
-/// Wstępne wpisy dziennika z projektu CUT. Numeracja kontynuuje konwencję
-/// dziennika (`W-001`…) w tym projekcie. Ponowny import pomija sloty już
-/// zapisane oraz projekt, który ma już spoiny ze skanu ISO.
+// Imported strokes can have no photo pin at all. For a legacy partial
+// save, the scanner wrote all original rows in the same transaction with
+// the project's creation time. Undo may move one to a later number, so
+// neither the number nor an edited timestamp is sufficient on its own.
+bool _manualAddition(Project project, Segment piece) {
+  if (piece.isoOrigin != null) {
+    return piece.isoOrigin == Segment.manualCutOrigin;
+  }
+  final total = project.scanOmissions?.total ?? 0;
+  return total > 0 &&
+      piece.seqNo > total &&
+      project.createdAt > 0 &&
+      piece.createdAt > project.createdAt &&
+      piece.isoFittings.isEmpty;
+}
+
+/// Numeracja kontynuuje konwencję dziennika w tym projekcie. Jeśli istnieją
+/// wpisy ze skanera, uwzględnij wyłącznie ręcznie dodane odcinki CUT.
 FitterJournalPlan planJournalFromCut(
   CutImportProject data, {
   required Iterable<WeldEntry> existing,
   required String Function() newId,
+  bool english = false,
 }) {
   if (data.readError || data.segments.isEmpty) {
-    return const FitterJournalPlan(
-        toInsert: [], skippedDuplicates: 0, skippedIncomplete: 0);
+    return const FitterJournalPlan._(
+        candidates: [], skippedDuplicates: 0, skippedIncomplete: 0);
   }
   final project = data.project;
-  final live = [
-    for (final entry in existing)
-      if (!entry.isDeleted) entry,
-  ];
-  final fromScan = live.any((entry) =>
-      entry.projectId == project.id &&
-      entry.notes.toLowerCase().contains('ze skanu iso'));
-  if (fromScan) {
-    final imported = importWeldsFromCutProject(data);
-    final countable = imported.welds.where(_journalable).length;
-    return FitterJournalPlan(
-      toInsert: const [],
-      skippedDuplicates: countable,
-      skippedIncomplete: imported.welds.length - countable,
-    );
-  }
-
-  final takenSlots = <String>{
-    for (final entry in live)
-      if (entry.projectId == project.id)
-        if (cutJournalSlotOf(entry) case final slot?) slot,
-  };
-  final imported = importWeldsFromCutProject(data);
   final name = (project.name?.trim().isNotEmpty ?? false)
       ? project.name!.trim()
       : (project.identity.lineNo ?? project.identity.isoNo ?? 'CUT');
+  final nameKey = name.toLowerCase();
+  // Deletion frees the physical slot, never the number in the audit trail.
+  // Entries linked before a rename still belong to this project's series.
+  final numbering = <WeldEntry>[];
+  final live = <WeldEntry>[];
+  for (final entry in existing) {
+    if (entry.projectName.trim().toLowerCase() == nameKey) {
+      numbering.add(entry);
+    } else if (entry.projectId == project.id) {
+      numbering.add(entry.copyWith(projectName: name));
+    }
+    if (entry.projectId == project.id && !entry.isDeleted) live.add(entry);
+  }
+  final fromScan = live.any((entry) => entry.cutSlot == 'scan');
+
+  // A manually added replacement may reuse an old segment number.
+  // New entries use the real segment ID. Pre-v46 rows have only a slot.
+  final segments = {for (final s in data.segments) s.seqNo.toString(): s};
+  final takenSlots = <(String?, String)>{};
+  for (final entry in live) {
+    if (entry.cutSlot != null) {
+      takenSlots.add((entry.cutSegmentId, entry.cutSlot!));
+    }
+  }
+  final imported = importWeldsFromCutProject(
+    data,
+    options: english
+        ? const CutImportOptions()
+        : const CutImportOptions(startTag: 'początek', endTag: 'koniec'),
+  );
   final line = project.identity.lineNo ?? '';
   final drawing = project.identity.isoNo ?? '';
   final rev = project.identity.isoRev ?? '';
   final material = project.materialGroup.trim();
-  var nextNo = suggestNextWeldNo(live, projectName: name);
+  var nextNo = suggestNextWeldNo(numbering, projectName: name);
   final usedNos = {
-    for (final entry in live)
-      if (entry.projectName.trim().toLowerCase() == name.toLowerCase())
-        entry.weldNo.trim().toUpperCase(),
+    for (final entry in numbering) entry.weldNo.trim().toUpperCase(),
   };
 
   final toInsert = <WeldEntry>[];
@@ -414,8 +460,15 @@ FitterJournalPlan planJournalFromCut(
       incomplete++;
       continue;
     }
-    final slot = '${project.id}:${_slotOf(weld)}';
-    if (!takenSlots.add(slot)) {
+    final slot = _slotOf(weld);
+    final piece = segments[slot.split(':').first];
+    if (fromScan && (piece == null || !_manualAddition(project, piece))) {
+      duplicates++;
+      continue;
+    }
+    final segmentId = piece?.id;
+    if (takenSlots.contains((null, slot)) ||
+        !takenSlots.add((segmentId, slot))) {
       duplicates++;
       continue;
     }
@@ -434,6 +487,8 @@ FitterJournalPlan planJournalFromCut(
       weldNo: nextNo,
       projectName: name,
       projectId: project.id,
+      cutSlot: slot,
+      cutSegmentId: segmentId,
       pipeName: line,
       isoDrawing: drawing,
       isoRev: rev,
@@ -446,20 +501,24 @@ FitterJournalPlan planJournalFromCut(
       welder: '',
       date: '',
       notes: [
-        'Z trasy CUT',
-        if (dn != null) 'DN$dn',
         weld.ref.trim(),
-        cutJournalSlotNote(project.id, _slotOf(weld)),
+        if (dn != null) 'DN$dn',
+        english ? 'From CUT route' : 'Z trasy CUT',
+        if (project.scanOmissions case final skipped?)
+          skipped.description(english: english, compact: true),
       ].where((part) => part.trim().isNotEmpty).join(' · '),
       status: WeldStatus.pending,
       weldType: '',
     ));
     nextNo = incrementWeldNo(nextNo) ?? nextNo;
   }
-  return FitterJournalPlan(
-    toInsert: List.unmodifiable(toInsert),
+  return FitterJournalPlan._(
+    candidates: List.unmodifiable(toInsert),
+    unknownOrigins: List.unmodifiable(live.where((e) => e.unknownCutOrigin)),
     skippedDuplicates: duplicates,
     skippedIncomplete: incomplete,
+    english: english,
+    sourceStamp: toInsert.isEmpty ? null : cutPreviewStamp(data),
   );
 }
 
@@ -517,11 +576,51 @@ Future<FitterQuoteHandover?> persistQuoteHandover(
 Future<FitterJournalPlan> persistJournalPlan(
   FitterJournalPlan plan, {
   WeldJournalDao? dao,
+  LocalRecordOwner? expectedOwner,
 }) async {
+  if (plan.requiresReview) throw StateError('Review older welds first');
   if (plan.toInsert.isEmpty) return plan;
   final journal = dao ?? WeldJournalDao();
-  for (final entry in plan.toInsert) {
-    await journal.insert(entry);
-  }
+  final projectId = plan.toInsert.first.projectId;
+  if (projectId == null) throw const CutJournalChanged();
+  await journal.insertCutBatch(
+    plan.toInsert,
+    expectedOwner: expectedOwner,
+    validate: (txn, owner, existing) async {
+      final source = await readCutProjectInTransaction(txn, owner, projectId);
+      if (source == null) throw const CutJournalChanged();
+      // Reuse the planner's rules for scanner imports, old slots, replacement
+      // pipes and numbering. A different outcome requires a fresh review.
+      var index = 0;
+      final live = planJournalFromCut(
+        source,
+        existing: existing,
+        english: plan.english,
+        newId: () {
+          if (index >= plan.candidates.length) throw const CutJournalChanged();
+          return plan.candidates[index++].id;
+        },
+      );
+      if (live.sourceStamp != plan.sourceStamp ||
+          live.candidates.length != plan.candidates.length ||
+          live.unknownOrigins.length != plan.unknownOrigins.length ||
+          live.skippedDuplicates != plan.skippedDuplicates ||
+          live.skippedIncomplete != plan.skippedIncomplete) {
+        throw const CutJournalChanged();
+      }
+      final reviewed = {for (final e in plan.unknownOrigins) e.id: e};
+      for (final entry in live.unknownOrigins) {
+        if (!mapEquals(entry.toRow(), reviewed[entry.id]?.toRow())) {
+          throw const CutJournalChanged();
+        }
+      }
+      for (var i = 0; i < live.candidates.length; i++) {
+        if (!mapEquals(
+            live.candidates[i].toRow(), plan.candidates[i].toRow())) {
+          throw const CutJournalChanged();
+        }
+      }
+    },
+  );
   return plan;
 }

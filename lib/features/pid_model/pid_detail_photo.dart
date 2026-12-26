@@ -3,6 +3,7 @@ import '../../widgets/account_session_popup.dart';
 import 'pid_legend_index.dart';
 import 'pid_photo_contrast.dart';
 import 'dart:typed_data' show BytesBuilder;
+import 'dart:async';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -55,8 +56,8 @@ class PidDetailPhoto extends StatefulWidget {
       required this.line,
       required this.owner,
       this.originalPreview})
-      : area = null, onIdentify = null;
-  const PidDetailPhoto.legend({super.key, required this.projectId, required this.owner, this.originalPreview, this.onIdentify})
+      : area = null, onIdentify = null, comparisonTitle=null, comparisonHint=null;
+  const PidDetailPhoto.legend({super.key, required this.projectId, required this.owner, this.originalPreview, this.onIdentify, this.comparisonTitle, this.comparisonHint})
       : line = null,
         area = null;
   const PidDetailPhoto.area(
@@ -65,7 +66,8 @@ class PidDetailPhoto extends StatefulWidget {
       required this.area,
       required this.owner,
       required this.originalPreview})
-      : line = null, onIdentify = null;
+      : line = null, onIdentify = null, comparisonTitle=null, comparisonHint=null;
+  final String? comparisonTitle, comparisonHint;
   final ValueChanged<LegendValveChoice>? onIdentify;
   final String? area;
   final Widget Function(BoxConstraints bounds)? originalPreview;
@@ -78,6 +80,25 @@ class PidDetailPhoto extends StatefulWidget {
 }
 
 class _PidDetailPhotoState extends State<PidDetailPhoto> {
+  // A walk and the underlying sheet can both display the same legend.
+  // Refresh only live views of this sheet, without retaining any photos.
+  static final _changes = StreamController<({String owner, String sheet, Object sender})>.broadcast();
+  final _sender=Object();
+  StreamSubscription<({String owner, String sheet, Object sender})>? _watch;
+  int _read=0;
+
+  void _changed() {
+    if(mounted && widget.isLegend && widget.owner.isCurrent) {
+      _changes.add((owner:widget.owner.key,sheet:widget.projectId,sender:_sender));
+    }
+  }
+
+  @override
+  void dispose(){
+    _watch?.cancel();
+    super.dispose();
+  }
+
   Uint8List? image;
   Rect? focus;
   int turns = 0;
@@ -87,15 +108,25 @@ class _PidDetailPhotoState extends State<PidDetailPhoto> {
   @override
   void initState() {
     super.initState();
+    if(widget.isLegend){
+      _watch=_changes.stream.listen((event){
+        if(mounted && widget.owner.isCurrent && event.sender!=_sender &&
+           event.owner==widget.owner.key && event.sheet==widget.projectId) {
+          load();
+        }
+      });
+    }
     load();
   }
 
   Future<void> load() async {
+    final token=++_read;
     try {
       final existing =
           await PidStore.photo(widget.projectId, widget.line, widget.owner, area: widget.area);
-      if (mounted) {
+      if (mounted && token==_read && widget.owner.isCurrent) {
         setState(() {
+          error='';
           image = existing?.$1;
           turns = existing?.$2 ?? 0;
           focus = existing?.$3;
@@ -103,8 +134,9 @@ class _PidDetailPhotoState extends State<PidDetailPhoto> {
         });
       }
     } catch (_) {
-      if (mounted) {
+      if (mounted && token==_read && widget.owner.isCurrent) {
         setState(() {
+          image=null;
           busy = false;
           error = 'load';
         });
@@ -133,6 +165,7 @@ class _PidDetailPhotoState extends State<PidDetailPhoto> {
       if (!mounted) return;
       await PidStore.savePhoto(widget.projectId, widget.line, prepared, widget.owner,
           area: widget.area);
+      _changed();
       if (mounted) {
         setState(() {
           image = prepared;
@@ -198,7 +231,10 @@ class _PidDetailPhotoState extends State<PidDetailPhoto> {
           Padding(
               padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
               child: Row(children: [
-                Expanded(child: Text(title, style: Theme.of(context).textTheme.titleSmall)),
+                Expanded(child: widget.comparisonTitle==null ?
+                    Text(title,style:Theme.of(context).textTheme.titleSmall) :
+                    SingleChildScrollView(scrollDirection:Axis.horizontal,child:Text(title,
+                        style:Theme.of(context).textTheme.titleSmall))),
                 if (action != null) action
               ])),
           Expanded(child: ClipRect(child: child)),
@@ -211,7 +247,8 @@ class _PidDetailPhotoState extends State<PidDetailPhoto> {
                     bottomNavigationBar: widget.isLegend ? SafeArea(child:Padding(
                         padding:const EdgeInsets.fromLTRB(16,4,16,8),child:OutlinedButton.icon(
                           icon:const Icon(Icons.view_list_outlined),
-                          label:Text(tr('Przeglądaj symbole z legendy','Browse symbols in legend')),
+                          label:Text(widget.comparisonTitle!=null ? tr('Symbole z legendy','Legend symbols') :
+                            tr('Przeglądaj symbole z legendy','Browse symbols in legend')),
                           onPressed:() async {
                             final result=await showOwnerBoundDialog<LegendValveChoice>(context:ctx,
                               builder:(_)=>PidLegendIndex(bytes:data,turns:turns,originalPreview:widget.originalPreview,
@@ -221,7 +258,7 @@ class _PidDetailPhotoState extends State<PidDetailPhoto> {
                     appBar: workshopAppBar(context,
                         leading: const CloseButton(),
                         title: Text(widget.isLegend
-                            ? tr('Legenda rysunku', 'Drawing legend')
+                            ? widget.comparisonTitle!=null ? tr('Legenda','Legend') : tr('Legenda rysunku', 'Drawing legend')
                             : tr('Zbliżenie symbolu', 'Symbol close-up')),
                         actions: [
                           PidContrastButton(
@@ -246,6 +283,7 @@ class _PidDetailPhotoState extends State<PidDetailPhoto> {
                                         await PidStore.turnPhoto(
                                             widget.projectId, widget.line, next, widget.owner,
                                             area: widget.area);
+                                        _changed();
                                         if (mounted) setState(() => turns = next);
                                       } catch (_) {
                                         if (ctx.mounted) {
@@ -270,6 +308,7 @@ class _PidDetailPhotoState extends State<PidDetailPhoto> {
                                         children: [
                                           FilterChip(
                                               selected: comparing,
+                                              showCheckmark: false,
                                               avatar: const Icon(Icons.compare_outlined, size: 18),
                                               label: Text(tr(
                                                   'Porównaj z arkuszem', 'Compare with drawing')),
@@ -282,6 +321,11 @@ class _PidDetailPhotoState extends State<PidDetailPhoto> {
                                                 icon: const Icon(Icons.crop_free, size: 18),
                                                 label: Text(tr('Wskaż symbol', 'Locate symbol'))),
                                         ]))),
+                            if(widget.comparisonHint case final hint? when comparing)
+                              ConstrainedBox(
+                                  constraints:BoxConstraints(maxHeight:MediaQuery.sizeOf(ctx).height*.14),
+                                  child:SingleChildScrollView(child:Padding(
+                                    padding:const EdgeInsets.symmetric(horizontal:14,vertical:4),child:Text(hint)))),
                             Expanded(
                                 child: comparing
                                     ? LayoutBuilder(builder: (context, bounds) {
@@ -291,13 +335,14 @@ class _PidDetailPhotoState extends State<PidDetailPhoto> {
                                             direction: wide ? Axis.horizontal : Axis.vertical,
                                             children: [
                                               pane(
-                                                  tr('Symbol na arkuszu', 'Symbol on drawing'),
+                                                  widget.comparisonTitle ?? tr('Symbol na arkuszu', 'Symbol on drawing'),
                                                   InteractiveViewer(
                                                       maxScale: 10,
                                                       child: LayoutBuilder(
                                                           builder: (_, bounds) => pidPhotoContrast(
                                                               widget.originalPreview!(bounds),
-                                                              contrast)))),
+                                                              contrast))),
+                                                  flex:widget.comparisonTitle!=null && !wide ? (bounds.maxHeight<500 ? 3 : 2) : 1),
                                               wide
                                                   ? const VerticalDivider(width: 1)
                                                   : const Divider(height: 1),
@@ -341,6 +386,14 @@ class _PidDetailPhotoState extends State<PidDetailPhoto> {
             label: Text(widget.isLegend
                 ? tr('Dodaj legendę rysunku', 'Add drawing legend')
                 : tr('Dodaj zdjęcie z bliska', 'Add a close-up photo')))
+      else if(widget.comparisonTitle!=null)
+        Row(children:[
+          Expanded(child:OutlinedButton.icon(
+              onPressed:busy?null:viewPhoto,icon:const Icon(Icons.menu_book_outlined),
+              label:Text(tr('Porównaj z legendą','Compare with legend')))),
+          IconButton(onPressed:busy?null:attach,icon:const Icon(Icons.image_search),
+              tooltip:tr('Zmień zdjęcie legendy','Replace legend photo')),
+        ])
       else
         Wrap(children: [
           TextButton.icon(
@@ -356,6 +409,10 @@ class _PidDetailPhotoState extends State<PidDetailPhoto> {
                   ? tr('Zmień zdjęcie legendy', 'Replace legend photo')
                   : tr('Zmień zdjęcie z bliska', 'Replace close-up photo'))
         ]),
+      if(widget.comparisonTitle!=null && image==null && !busy && error.isEmpty)
+        Text(tr('Wybierz zdjęcie legendy z tego projektu. Zestawisz je z wybranym fragmentem rury.',
+          'Choose a photo of this project’s legend to compare with the pipe.'),
+          style:Theme.of(context).textTheme.bodySmall),
       if (error.isNotEmpty)
         Text(
             error == 'size'
@@ -380,10 +437,12 @@ class PidSavedCloseUp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final region=focus;
-    final original=pidPhotoContrast(Image.memory(bytes,fit:BoxFit.contain,filterQuality:FilterQuality.high),contrast);
+    final original=pidPhotoContrast(Image.memory(bytes,fit:BoxFit.contain,filterQuality:FilterQuality.high,
+      errorBuilder:(ctx,error,stack)=>Center(child:Text(context.tr(pl:'Nie można odczytać zdjęcia.',en:'Cannot read this photo.')))),contrast);
     Widget picture=original;
     if(region!=null && !region.isEmpty) {
-      final header=img.findDecoderForData(bytes)!.startDecode(bytes)!;
+      final header=img.findDecoderForData(bytes)?.startDecode(bytes);
+      if(header==null)return Center(child:Text(context.tr(pl:'Nie można odczytać zdjęcia.',en:'Cannot read this photo.')));
       final w=header.width.toDouble(),h=header.height.toDouble();
       picture=FittedBox(fit:BoxFit.contain,child:ClipRect(child:SizedBox(
         width:region.width*w,height:region.height*h,

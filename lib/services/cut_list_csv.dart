@@ -98,6 +98,7 @@ String buildCutListCsv({
   ProjectIdentity? identity,
   String? printedSheet,
   bool sheetEdited = false,
+  ScanOmissions? scanOmissions,
   double joinGapMm = 0,
   Map<String, SegmentHeats> heats = const {},
 }) {
@@ -112,6 +113,9 @@ String buildCutListCsv({
   }
   if (cutSheetCaption(printedSheet, english: english, edited: sheetEdited) case final caption?) {
     buf.writeln('# $caption');
+  }
+  if (scanOmissions != null) {
+    buf.writeln('# ${scanOmissions.description(english: english)}');
   }
   buf.writeln(header ?? (english ? kCutListCsvHeaderEn : kCutListCsvHeaderPl));
 

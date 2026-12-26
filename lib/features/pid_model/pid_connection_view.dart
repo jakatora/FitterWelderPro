@@ -326,6 +326,8 @@ class PidConnectionMap extends StatelessWidget {
   const PidConnectionMap(
       {super.key,
       this.badge,
+      this.originalOnly = false,
+      this.focusPipe = false,
       required this.drawing,
       required this.turns,
       required this.current,
@@ -345,6 +347,8 @@ class PidConnectionMap extends StatelessWidget {
   final Rect frame;
   final ValueChanged<PipeTrace> go;
   final String Function(PipeTrace) name;
+  final bool originalOnly;
+  final bool focusPipe;
   final String Function(int)? badge;
 
   @override
@@ -426,7 +430,10 @@ class PidConnectionMap extends StatelessWidget {
                                   others.fold<double>(0, (cost, point) =>
                                       cost + math.max(0.0, 27 -
                                           (badge.center - at(point.pos)).distance));
-                              final score = covered * 100 + (badge.center - anchor).distance +
+                              final clearance = focusPipe
+                                  ? math.max(0.0, 30 - (badge.center - anchor).distance) * 100
+                                  : 0.0;
+                              final score = clearance + covered * 100 + (badge.center - anchor).distance +
                                   overlap(selected) +
                                   badges.fold<double>(
                                       0, (sum, rect) => sum + overlap(rect));
@@ -459,9 +466,9 @@ class PidConnectionMap extends StatelessWidget {
                                             drawing.displayImage,
                                             fit: BoxFit.fill,
                                             filterQuality: FilterQuality.high)),
-                                    IgnorePointer(
+                                    if (!originalOnly) IgnorePointer(
                                         child: CustomPaint(
-                                            painter: _MapMarkers(selected, [
+                                            painter: _MapMarkers(focusPipe ? null : selected, [
                                       for (final p in strokes)
                                         (
                                           at(Offset(p.x1, p.y1)),
@@ -471,7 +478,7 @@ class PidConnectionMap extends StatelessWidget {
                                       for(final p in emphasized)(at(Offset(p.x1,p.y1)),at(Offset(p.x2,p.y2)))
                                     ], [
                                       for (final p in strokes)
-                                        if(p.info.flowMark case final mark? when mark.visible && p.length>0)
+                                        if(p.info.flowMark case final mark? when mark.visible && p.length>0 && (!focusPipe || p==current))
                                           ...[() {
                                             final a=Offset(p.x1,p.y1),b=Offset(p.x2,p.y2);
                                             final pos=at(mark.position(a,b)),axis=mark.axis(a,b);
@@ -482,7 +489,7 @@ class PidConnectionMap extends StatelessWidget {
                                       for (final pin in pins)
                                         (pin.anchor, pin.box.center)
                                     ]))),
-                                    for (final pin in pins)
+                                    if (!originalOnly) for (final pin in pins)
                                       Positioned.fromRect(
                                           rect: pin.box,
                                           child: RotatedBox(
@@ -522,7 +529,7 @@ class _MapMarkers extends CustomPainter {
   const _MapMarkers(this.selected, this.strokes, this.emphasized, this.arrows, this.leaders);
   final List<(Offset,Offset)> arrows;
   final List<(Offset, Offset)> strokes, emphasized;
-  final Rect selected;
+  final Rect? selected;
   final List<(Offset, Offset)> leaders;
   @override
   void paint(Canvas canvas, Size size) {
@@ -557,7 +564,10 @@ class _MapMarkers extends CustomPainter {
             ..color = const Color(0xff283842)
             ..strokeWidth = 1.2);
     }
-    final outline = RRect.fromRectAndRadius(selected, const Radius.circular(5));
+    // A box around a sloped pipe can cover its tag or a nearby arrow.
+    final box = selected;
+    if (box == null) return;
+    final outline = RRect.fromRectAndRadius(box, const Radius.circular(5));
     canvas.drawRRect(
         outline,
         pen

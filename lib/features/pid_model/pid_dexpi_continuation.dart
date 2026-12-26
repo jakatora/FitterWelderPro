@@ -20,8 +20,9 @@ Set<String> _drawingNumbers(XmlElement root) {
 }
 
 PidContinuation? _continuation(XmlElement e) {
-  if (!{'PipeOffPageConnector', 'PipeConnectorSymbol'}.contains(e.name.local))
+  if (!{'PipeOffPageConnector', 'PipeConnectorSymbol'}.contains(e.name.local)) {
     return null;
+  }
   final direction = switch (_class(e)) {
     'FlowInPipeOffPageConnector' || 'FlowInPipeConnectorSymbol' => 'in',
     'FlowOutPipeOffPageConnector' || 'FlowOutPipeConnectorSymbol' => 'out',
@@ -93,18 +94,22 @@ Map<String, PidLinkEvidence> matchPidContinuation(
   final link = source.continuation;
   final result = <String, PidLinkEvidence>{};
   if (link == null || !link.hasTarget) return result;
-  if (link.drawing.isNotEmpty && !target.drawingNames.contains(link.drawing))
+  if (link.drawing.isNotEmpty && !target.drawingNames.contains(link.drawing)) {
     return result;
+  }
   for (final item in target.items.values) {
     final end = item.info.drawingReference?.continuation;
     if (end == null || (sameFile && item.id == source.id)) continue;
     if (link.direction.isNotEmpty && end.direction == link.direction) continue;
-    if (link.objectId.isNotEmpty && (!sameFile || link.objectId != item.id))
+    if (link.objectId.isNotEmpty && (!sameFile || link.objectId != item.id)) {
       continue;
+    }
     if (link.targetId.isNotEmpty &&
         (link.targetNamespace.isEmpty ||
             link.targetNamespace != end.namespace ||
-            link.targetId != end.localId)) continue;
+            link.targetId != end.localId)) {
+      continue;
+    }
     if (link.connector.isNotEmpty && link.connector != end.number) continue;
     if (link.objectId.isNotEmpty ||
         link.targetId.isNotEmpty ||

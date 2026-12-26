@@ -12,6 +12,7 @@ import 'pid_info.dart';
 import 'pid_project.dart';
 import 'pid_reader.dart';
 import 'pid_schedule.dart';
+import 'pid_sheet_code.dart';
 import 'pid_vector_anchor.dart';
 import 'pid_work_log.dart';
 
@@ -66,6 +67,7 @@ class PidSheetBackup {
 
   _Row get _main => _rows['drawings']!.single;
   String get id => _main['id'] as String;
+  String get code => pidArchiveCode(id);
   String get name => _main['name'] as String;
   int get photos => _rows['detail_photos']!.length;
   bool get hasLegend =>
@@ -75,6 +77,7 @@ class PidSheetBackup {
   bool get hasRegister => _rows['xml_register_files']!.isNotEmpty;
   bool get guest => _owner.key == LocalRecordOwner.guest;
   Uint8List get preview => _main['image'] as Uint8List;
+  Uint8List get displayImage => _main['detail'] as Uint8List? ?? preview;
   late final int parts = (jsonDecode(_main['parts'] as String) as List).length;
   late final int labels = (jsonDecode(_main['notes'] as String) as List).length;
 

@@ -25,6 +25,8 @@ import '../config/backend_config.dart';
 import '../config/feature_flags.dart';
 import '../data/elbow_takeouts.dart';
 import 'scan_markings.dart';
+import 'scan_geometry.dart' show axisVector;
+import 'iso_dimension_marks.dart';
 import '../i18n/app_language.dart';
 import '../utils/decimal_parse.dart';
 import 'premium_service.dart';
@@ -192,15 +194,27 @@ Object? _jDirection(dynamic v) {
 }
 
 /// `{"E": 500, "N": 300, "UP": 400}` — projections of a skewed run, mm.
-Map<String, double> _jProjections(dynamic v) {
-  if (v is! Map) return const {};
+// A rolling offset with one unreadable leg is not a two-axis offset.
+// Keep its original entries for correction, away from geometric calculations.
+// Some models emit only null placeholders even on fully dimensioned runs.
+(Map<String, double>, Map<String, double?>) _jProjections(dynamic v) {
+  if (v is! Map) return (const {}, const {});
   final out = <String, double>{};
+  final missing = <String, double?>{};
   v.forEach((k, value) {
     final key = _jStr(k);
+    if (key == null) return;
     final n = _jNum(value);
-    if (key != null && n != null && n.isFinite) out[key] = n;
+    if (n != null && n.isFinite) {
+      out[key] = n;
+    } else if (axisVector(key) != null) {
+      missing[key] = null;
+    }
   });
-  return out;
+  if (out.isNotEmpty && missing.isNotEmpty) {
+    return (const {}, {...out, ...missing});
+  }
+  return (out, const {});
 }
 
 class AiSegment {
@@ -230,6 +244,8 @@ class AiSegment {
   /// Projections of a skewed (offset) run, mm, keyed by direction word —
   /// what an isometric prints on the hatched offset triangle.
   final Map<String, double> projections;
+  final Map<String, double?> partialProjections;
+  final bool projectionsConfirmed;
 
   /// Where the dimension line stops on the from / to side as drawn:
   /// `CL` (centreline / work point), `FACE` (the component's face, a
@@ -246,6 +262,8 @@ class AiSegment {
   /// Set by the review screen when the fitter re-entered / confirmed the
   /// dimension himself. Never set from the model's JSON on purpose.
   final bool userConfirmed;
+  final IsoPrintLink? printLink;
+  final IsoManualSpan? manualSpan;
 
   AiSegment({
     required this.id,
@@ -260,14 +278,25 @@ class AiSegment {
     this.schedule,
     this.direction,
     this.projections = const {},
+    this.partialProjections = const {},
+    this.projectionsConfirmed = false,
     this.refFrom,
     this.refTo,
     this.spoolId,
     this.slope,
     this.userConfirmed = false,
+    this.printLink,
+    this.manualSpan,
   });
 
-  factory AiSegment.fromJson(Map<String, dynamic> j) => AiSegment(
+  factory AiSegment.fromJson(Map<String, dynamic> j) {
+    final (projections, partial) = _jProjections(j['projections']);
+    // A server-separated partial set is evidence for the editor only.
+    // Even malformed metadata must never supply a computed length.
+    final pending = j['projections'] == null && j['partialProjections'] is Map
+        ? _jProjections(j['partialProjections']).$2
+        : partial;
+    return AiSegment(
         id: _jStr(j['id']) ?? '',
         dimensionMm: _jNum(j['dimensionMm']),
         rawDimension: _jStr(j['rawDimension']),
@@ -279,18 +308,23 @@ class AiSegment {
         nps: _jStr(j['nps']),
         schedule: _jStr(j['schedule']),
         direction: _jDirection(j['direction']),
-        projections: _jProjections(j['projections']),
+        projections: projections,
+        partialProjections: pending,
         refFrom: _jStr(j['refFrom'])?.toUpperCase(),
         refTo: _jStr(j['refTo'])?.toUpperCase(),
         spoolId: _jStr(j['spoolId']),
         slope: _jStr(j['slope']),
       );
+  }
 
   static const Object _keep = Object();
 
   /// Copy with some fields replaced. Every field not named is kept, so a
   /// correction on the review screen never drops a v2 field on the way.
   AiSegment copyWith({
+    Object? direction = _keep,
+    Map<String, double>? projections,
+    bool? projectionsConfirmed,
     String? id,
     Object? dimensionMm = _keep,
     Object? rawDimension = _keep,
@@ -301,12 +335,14 @@ class AiSegment {
     Object? dn = _keep,
     Object? schedule = _keep,
     bool? userConfirmed,
+    Object? printLink = _keep,
+    Object? manualSpan = _keep,
   }) =>
       AiSegment(
         id: id ?? this.id,
         dimensionMm: identical(dimensionMm, _keep)
             ? this.dimensionMm
-            : dimensionMm as double?,
+            : (dimensionMm as num?)?.toDouble(),
         rawDimension: identical(rawDimension, _keep)
             ? this.rawDimension
             : rawDimension as String?,
@@ -318,13 +354,33 @@ class AiSegment {
         nps: identical(dn, _keep) ? nps : null,
         schedule:
             identical(schedule, _keep) ? this.schedule : schedule as String?,
-        direction: direction,
-        projections: projections,
+        direction: identical(direction, _keep) ? this.direction : direction,
+        projections: projections ?? this.projections,
+        partialProjections: projections == null ? partialProjections : const {},
+        projectionsConfirmed: projectionsConfirmed ?? (projections == null && this.projectionsConfirmed),
         refFrom: refFrom,
         refTo: refTo,
         spoolId: spoolId,
         slope: slope,
         userConfirmed: userConfirmed ?? this.userConfirmed,
+        manualSpan: !identical(manualSpan, _keep)
+            ? manualSpan as IsoManualSpan?
+            : (id == null || id == this.id) &&
+                    (identical(dimensionMm, _keep) || dimensionMm == this.dimensionMm) &&
+                    (identical(fromId, _keep) || fromId == this.fromId) &&
+                    (identical(toId, _keep) || toId == this.toId) &&
+                    projections == null && projectionsConfirmed != true &&
+                    auxiliary != true && userConfirmed != false &&
+                    identical(printLink, _keep)
+                ? this.manualSpan : null,
+        printLink: !identical(printLink, _keep)
+            ? printLink as IsoPrintLink?
+            : (id == null || id == this.id) &&
+                    (identical(dimensionMm, _keep) || dimensionMm == this.dimensionMm) &&
+                    (identical(fromId, _keep) || fromId == this.fromId) &&
+                    (identical(toId, _keep) || toId == this.toId) &&
+                    projections == null && userConfirmed != false
+                ? this.printLink : null,
       );
 }
 
@@ -371,6 +427,8 @@ class AiComponent {
   /// segment id of the branch.
   final List<String> runIds;
   final String? branchId;
+  /// Outward direction of a clearly visible free elbow port.
+  final Object? freeDirection;
 
   /// Bill-of-materials position number (`item`) of this component.
   final String? bomItem;
@@ -405,6 +463,7 @@ class AiComponent {
     this.connectedTo = const [],
     this.runIds = const [],
     this.branchId,
+    this.freeDirection,
     this.bomItem,
     this.angleDeg,
     this.spoolId,
@@ -412,6 +471,8 @@ class AiComponent {
 
   /// Copy selected fields while preserving ports and weld metadata.
   AiComponent copyWith({
+    Object? freeDirection = _keepC,
+    List<String>? runIds,
     String? sizeLarge,
     String? sizeSmall,
     String? id,
@@ -443,8 +504,9 @@ class AiComponent {
         rating: rating,
         facing: facing,
         connectedTo: connectedTo,
-        runIds: runIds,
+        runIds: runIds ?? this.runIds,
         branchId: branchId,
+        freeDirection: identical(freeDirection, _keepC) ? this.freeDirection : freeDirection,
         bomItem: bomItem,
         angleDeg: angleDeg,
         spoolId: spoolId,
@@ -486,6 +548,7 @@ class AiComponent {
         connectedTo: _jStrList(j['connectedTo']),
         runIds: _jStrList(j['runIds']),
         branchId: _jStr(j['branchId']),
+        freeDirection: j['freeDirection'],
         bomItem: _jStr(j['bomItem']),
         angleDeg: _jNum(j['angleDeg']),
         spoolId: _jStr(j['spoolId']),
@@ -708,6 +771,10 @@ class AiScanResult {
   final String? northArrow;
   final String? scale;
   final List<AiSegment> segments;
+
+  /// Fittings separated by a pipe in the original reading stay separated
+  /// even after the fitter detaches one end. Never used to calculate CUT.
+  final List<AiSegment>? originalSegments;
   final List<AiComponent> components;
   final List<Map<String, String>> elevations;
   final List<AiBomItem> billOfMaterials;
@@ -737,7 +804,8 @@ class AiScanResult {
     AiTitleBlock? titleBlock,
     this.northArrow,
     this.scale,
-    this.segments = const [],
+    List<AiSegment> segments = const [],
+    this.originalSegments,
     this.components = const [],
     this.elevations = const [],
     this.billOfMaterials = const [],
@@ -752,13 +820,92 @@ class AiScanResult {
     this.spools = const [],
     this.overallDimensions = const [],
     this.envelope,
-  }) : titleBlock = titleBlock ?? AiTitleBlock();
+  })  : titleBlock = titleBlock ?? AiTitleBlock(),
+        segments = _withoutAngleLengths(segments, envelope);
+
+  // The unmodified print stays in the archive. A degree sign misread as
+  // a zero must not determine a pipe length, even for an unsaved preview.
+  // Keep the offset triangle and dimensions entered by the fitter.
+  static List<AiSegment> _withoutAngleLengths(
+      List<AiSegment> parts, Map<String, dynamic>? envelope) {
+    final ids = envelope?['isoAnglePrints'];
+    if (ids is! List || ids.isEmpty) return parts;
+    final angles = ids.whereType<String>().toSet();
+    return [
+      for (final part in parts)
+        if (!part.userConfirmed && angles.contains(part.id) &&
+            (part.dimensionMm != null || part.rawDimension != null))
+          part.copyWith(dimensionMm: null, rawDimension: null)
+        else
+          part,
+    ];
+  }
+
+  bool isAnglePrint(String id) {
+    final ids = envelope?['isoAnglePrints'];
+    return ids is List && ids.contains(id);
+  }
 
   /// The response exactly as the server sent it (`{result, tookMs, model}`),
   /// when this reading came from [AiScanResult.fromEnvelope]. Kept so the
   /// paid reading can be stored and reopened without a second scan
   /// (`IsoScanDao`); corrections made on the review screen are not in it.
   final Map<String, dynamic>? envelope;
+
+  /// A deliberate selection in the offline editor, never inferred from OCR.
+  double get localGapMm {
+    final raw = envelope?['localGapMm'];
+    if (envelope?['localIso'] != true || raw is! num) return 0;
+    return raw == 2 || raw == 3 ? raw.toDouble() : 0;
+  }
+
+  String? get sourceHash {
+    final value = envelope?['isoSourceHash'];
+    return value is String ? value : null;
+  }
+
+  /// Geometric collisions are checked even for older archives, offline
+  /// readers and interrupted OCR. Keep them separate from local evidence.
+  late final Set<String> sharedPrints = sharedIsoMarks(envelope);
+
+  /// Earlier archives may predate the degree-sign check. They can be
+  /// rechecked locally, only against the same source photograph.
+  bool get hasPrintCheck =>
+      envelope?['isoPrintConflicts'] is List &&
+      envelope?['isoUnlocatedPrints'] is List &&
+      envelope?['isoAnglePrints'] is List;
+
+  /// A local disagreement with no reliable link to a particular witness line.
+  bool printUnlocated(String id) {
+    final ids = envelope?['isoUnlocatedPrints'];
+    return sharedPrints.contains(id) || (ids is List && ids.contains(id));
+  }
+
+  /// Local preflight flags sit beside the untouched server result.
+  Set<String> get printConflicts => sharedPrints.isEmpty
+      ? recordedPrintConflicts
+      : {...recordedPrintConflicts, ...sharedPrints};
+
+  Set<String> get recordedPrintConflicts {
+    final ids = envelope?['isoPrintConflicts'];
+    return ids is List ? ids.whereType<String>().toSet() : const {};
+  }
+
+  /// Some readers label a free endpoint A_open. Only treat it as a
+  /// display alias when it occurs once and cannot refer to a fitting.
+  /// Retain the original identifier in the route and stored envelope.
+  String? openEndName(String? id) {
+    if (id == null) return null;
+    final match = RegExp(r'^([a-zA-Z0-9]{1,8})_open$', caseSensitive: false)
+        .firstMatch(id);
+    if (match == null || components.any((c) => c.id == id)) return null;
+    final part =
+        segments.where((s) => s.fromId == id || s.toId == id).singleOrNull;
+    if (part == null || part.fromId == part.toId) return null;
+    final ref = part.fromId == id ? part.refFrom : part.refTo;
+    if (ref != null && ref != 'EOP') return null;
+    return match.group(1);
+  }
 
   bool get isError =>
       error != null ||
@@ -808,6 +955,9 @@ class AiScanResult {
   AiScanResult copyWith({
     List<AiSegment>? segments,
     List<AiComponent>? components,
+    bool verifiedPixelMarks = false,
+    ({Set<String> conflicts, Set<String> unlocated, Set<String> angles})?
+        printCheck,
   }) =>
       AiScanResult(
         drawingStandard: drawingStandard,
@@ -817,6 +967,8 @@ class AiScanResult {
         northArrow: northArrow,
         scale: scale,
         segments: segments ?? this.segments,
+        originalSegments: originalSegments ??
+            (segments == null && printCheck != null ? null : this.segments),
         components: components ?? this.components,
         elevations: elevations,
         billOfMaterials: billOfMaterials,
@@ -830,8 +982,26 @@ class AiScanResult {
         weldMarks: weldMarks,
         spools: spools,
         overallDimensions: overallDimensions,
-        envelope: envelope,
+        envelope: envelope == null || (printCheck == null && !verifiedPixelMarks)
+            ? envelope
+            : {
+                ...?envelope,
+                if (verifiedPixelMarks) 'isoVerifiedPixelMarks': true,
+                if (printCheck != null) ...{
+                  'isoPrintConflicts':
+                      _combinePrintIds('isoPrintConflicts', printCheck.conflicts),
+                  'isoUnlocatedPrints':
+                      _combinePrintIds('isoUnlocatedPrints', printCheck.unlocated),
+                  'isoAnglePrints':
+                      _combinePrintIds('isoAnglePrints', printCheck.angles),
+                },
+              },
       );
+
+  List<String> _combinePrintIds(String key, Set<String> added) {
+    final old = envelope?[key];
+    return {if (old is List) ...old.whereType<String>(), ...added}.toList();
+  }
 
   factory AiScanResult.fromEnvelope(Map<String, dynamic> envelope) {
     final result = (envelope['result'] as Map?)?.cast<String, dynamic>() ?? {};
@@ -1050,6 +1220,7 @@ typedef PlatformImageDecoder = Future<RgbaImage> Function(
 Future<PreparedScanImage> prepareScanImage(
   Uint8List bytes, {
   PlatformImageDecoder? platformDecoder,
+  bool enhancePrint = false,
 }) async {
   final format = sniffScanImageFormat(bytes);
   switch (format) {
@@ -1062,7 +1233,7 @@ Future<PreparedScanImage> prepareScanImage(
       try {
         final raw =
             await (platformDecoder ?? _decodeWithPlatform)(bytes, kScanMaxLongSidePx);
-        return await compute(_encodeScan, (raw, format, false));
+        return await compute(_encodeScan, (raw, format, false, enhancePrint));
       } catch (e) {
         debugPrint('prepareScanImage: HEIC/HEIF nie do przekonwertowania: $e');
         throw IsoScannerAiException(_tr(
@@ -1081,15 +1252,20 @@ Future<PreparedScanImage> prepareScanImage(
     case ScanImageFormat.webp:
       final longSide = _longSideOf(bytes);
       final resize = longSide != null && longSide > kScanMaxLongSidePx;
-      if (!resize && bytes.length <= _maxScanPayloadBytes) {
+      final enhance = enhancePrint && longSide != null && longSide >= 640 &&
+          (format == ScanImageFormat.jpeg || format == ScanImageFormat.png);
+      if (!enhance && !resize && bytes.length <= _maxScanPayloadBytes) {
         return PreparedScanImage(bytes, scanMediaType(format)!);
       }
       try {
         // Request the target size at decode time. A 48 MP camera original,
         // its EXIF rotation and a second scaled copy can exhaust Dart memory.
         final raw = await (platformDecoder ?? _decodeWithPlatform)(bytes, kScanMaxLongSidePx);
-        return await compute(_encodeScan, (raw, format, resize));
+        return await compute(_encodeScan, (raw, format, resize, enhance));
       } catch (_) {
+        if (enhance && !resize && bytes.length <= _maxScanPayloadBytes) {
+          return PreparedScanImage(bytes, scanMediaType(format)!);
+        }
         // A failed conversion is not permission to fall back to the full file.
         throw IsoScannerAiException(_tr(
           'Nie udało się przygotować zdjęcia. Wybierz mniejszy plik lub przytnij rysunek.',
@@ -1114,14 +1290,44 @@ int? _longSideOf(Uint8List bytes) {
   }
 }
 
+/// Increase contrast of fine dark strokes relative to nearby paper.
+/// No thresholding, crop, synthetic detail or change to the original photo.
+/// A separate luminance plane keeps the result independent of scan order.
+void _emphasiseInk(RgbaImage raw) {
+  final w = raw.width, h = raw.height, rgba = raw.rgba;
+  if (w < 16 || h < 16) return;
+  final luma = Uint8List(w * h);
+  for (int i = 0; i < luma.length; i++) {
+    final j = i * 4;
+    luma[i] = (77 * rgba[j] + 150 * rgba[j + 1] + 29 * rgba[j + 2]) >> 8;
+  }
+  final r = (math.max(w, h) ~/ 350).clamp(2, 7);
+  final dy = w * r;
+  for (int y = r; y < h - r; y++) {
+    for (int i = y * w + r; i < (y + 1) * w - r; i++) {
+      final j = i * 4;
+      if (rgba[j + 3] != 255 || luma[i] < 16) continue;
+      final paper = (luma[i - r] + luma[i + r] + luma[i - dy] + luma[i + dy] +
+          luma[i - dy - r] + luma[i - dy + r] + luma[i + dy - r] + luma[i + dy + r]) >> 3;
+      final difference = paper - luma[i] - 6;
+      if (difference <= 0 || paper < 90) continue;
+      final amount = math.min(48, difference);
+      for (int c = j; c < j + 3; c++) {
+        rgba[c] = math.max(0, rgba[c] - amount);
+      }
+    }
+  }
+}
+
 /// Encode only the scaled pixels in an isolate. Keep line art lossless
 /// when it fits, and remove EXIF data from the new representation.
-PreparedScanImage _encodeScan((RgbaImage, ScanImageFormat, bool) job) {
-  final (raw, format, resized) = job;
+PreparedScanImage _encodeScan((RgbaImage, ScanImageFormat, bool, bool) job) {
+  final (raw, format, resized, enhance) = job;
   if (raw.width < 1 || raw.height < 1 || raw.width > kScanMaxLongSidePx ||
       raw.height > kScanMaxLongSidePx || raw.rgba.length != raw.width * raw.height * 4) {
     throw const FormatException('Invalid scan dimensions');
   }
+  if (enhance) _emphasiseInk(raw);
   final image = img.Image.fromBytes(
     width: raw.width,
     height: raw.height,
@@ -1137,7 +1343,7 @@ PreparedScanImage _encodeScan((RgbaImage, ScanImageFormat, bool) job) {
     }
   }
   image.backgroundColor = img.ColorRgb8(255, 255, 255);
-  for (final quality in [88, 78]) {
+  for (final quality in [if (enhance) 94, 88, 78]) {
     final jpeg = img.encodeJpg(image, quality: quality);
     if (jpeg.length <= _maxScanPayloadBytes) {
       return PreparedScanImage(jpeg, 'image/jpeg',
@@ -1349,7 +1555,7 @@ Future<AiScanResult> scanIsoSnapshot(
   await ScanConsent.load();
   checkPermission();
   final prepared =
-      await prepareScanImage(bytes, platformDecoder: platformDecoder);
+      await prepareScanImage(bytes, platformDecoder: platformDecoder, enhancePrint: true);
   checkPermission();
 
   // X-Device-Id + X-Install-Secret: nowy backend (TOFU) wiąże sekret z
@@ -1407,5 +1613,15 @@ Future<AiScanResult> scanIsoSnapshot(
   }
 
   final envelope = jsonDecode(resp.body) as Map<String, dynamic>;
+  // Some vision responses use image pixels despite the normalized prompt.
+  // Keep the actual transmitted size separate from the model's answer.
+  envelope.remove('isoSourceHash');
+  envelope.remove('isoPrintConflicts');
+  envelope.remove('isoUnlocatedPrints');
+  envelope.remove('isoAnglePrints');
+  envelope.remove('isoVerifiedPixelMarks');
+  envelope.remove('isoInputSize');
+  final info = img.findDecoderForData(prepared.bytes)?.startDecode(prepared.bytes);
+  if (info != null) envelope['isoInputSize'] = [info.width, info.height];
   return AiScanResult.fromEnvelope(envelope);
 }

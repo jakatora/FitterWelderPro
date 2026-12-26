@@ -95,6 +95,12 @@ abstract interface class SketchPipe {
   SketchDimension? get dimension;
 }
 
+/// A known nominal size on the pipe itself, even without any fittings.
+/// A different size added at a port must trigger the usual DN conflict.
+abstract interface class SketchSizedPipe {
+  int? get pipeDn;
+}
+
 /// Optional spatial metadata contracts; old sketch implementations retain
 /// their six-axis graph behavior without inventing missing 3D information.
 abstract interface class SketchSpatialPipe {
@@ -678,8 +684,8 @@ List<SketchComponent> _midPhysicals(
 }
 
 /// The same inline bodies for the material list and the CUT deduction.
-List<SketchComponent> sketchMidPhysicals(SketchPipe pipe,
-        Iterable<SketchComponent> components, double tol) =>
+List<SketchComponent> sketchMidPhysicals(
+        SketchPipe pipe, Iterable<SketchComponent> components, double tol) =>
     _midPhysicals(pipe, components, tol, withLength: true);
 
 /// Sum of the body lengths of physical components BETWEEN the two ends of
@@ -805,7 +811,10 @@ class SketchCutBreakdown {
   /// See [sketchRefUnconfirmed].
   final bool refUnconfirmed;
 
+  final SketchPipeSize size;
+
   const SketchCutBreakdown({
+    this.size = const SketchPipeSize(),
     required this.isoMm,
     required this.ref,
     required this.axial,
@@ -827,8 +836,9 @@ class SketchCutBreakdown {
   /// engine refused (nothing to cut) or a typed row is unreadable; may be
   /// negative when the typed rows exceed what is left — the screen flags
   /// that.
-  double get cutMm =>
-      unreadableDeducts.isNotEmpty ? double.nan : engineCutMm - manualDeductMm;
+  double get cutMm => unreadableDeducts.isNotEmpty || size.issue != null
+      ? double.nan
+      : engineCutMm - manualDeductMm;
 
   /// What end `a` / `b` takes off at its stop (take-out, body or nothing).
   double get deductAMm => _sideMm(stopA, axial.leftMm, leftPhysicalMm);
@@ -920,6 +930,7 @@ SketchCutBreakdown? sketchCutBreakdown(
     weldCount: welds,
   );
   return SketchCutBreakdown(
+    size: sketchPipeSize(pipe, comps, tol, pipes: lines),
     isoMm: isoMm,
     ref: c.ref,
     axial: axial,
@@ -953,35 +964,157 @@ double sketchCutMm(
         ?.cutMm ??
     double.nan;
 
-/// Nominal size a pipe carries, read off the components on its ends (a
-/// reducer's outlet DN wins over its inlet; the last component found wins,
-/// as the notebook's cut list has always read it). Null when none says.
-///
-/// A reducing tee gives its branch size only to its branch leg — with
-/// [pipes] to tell the legs apart; its run legs (and any leg the drawing
-/// does not identify) keep the run size.
-int? sketchInferredDn(
+/// Large-to-small vector, matching the taper the fitter sees on the sheet.
+/// Independent of which end of the pipe was drawn first.
+abstract interface class SketchReducerAxis {
+  IsoSpatialVector? get reducerAxis;
+}
+
+enum SketchSizeIssue { orientation, conflict, split, incomplete, unconnectedSizes }
+
+class SketchPipeSize {
+  final int? dn;
+  final SketchSizeIssue? issue;
+  final List<int> conflictingSizes;
+
+  const SketchPipeSize({this.dn, this.issue, this.conflictingSizes = const []});
+}
+
+/// Resolve the end actually touching the pipe. A single pipe cannot span
+/// two nominal sizes, even when its overall length can be calculated.
+SketchPipeSize sketchPipeSize(
   SketchPipe pipe,
   Iterable<SketchComponent> components,
   double tol, {
   Iterable<SketchPipe> pipes = const [],
 }) {
-  int? best;
+  final parts = components is List<SketchComponent>
+      ? components
+      : components.toList(growable: false);
+  final local = _portSize(pipe, parts, tol, pipes);
+  final dn = local.dn;
+  if (dn == null || dn <= 0 || pipes.isEmpty) return local;
+  for (final end in [pipe.a, pipe.b]) {
+    final joint = sketchBareTransition(end, parts, tol, pipes);
+    if (joint == null || !_sameLine(pipe, joint.largePipe, tol) &&
+        !_sameLine(pipe, joint.smallPipe, tol)) {
+      continue;
+    }
+    return SketchPipeSize(
+      dn: dn,
+      issue: SketchSizeIssue.unconnectedSizes,
+      conflictingSizes: [joint.large, joint.small],
+    );
+  }
+  return local;
+}
+
+/// Only two opposite legs with evidence from their own fittings qualify.
+/// Never propagate a size through a tee, an intersection or another reducer.
+({int large, int small, SketchPipe largePipe, SketchPipe smallPipe, Offset outlet})?
+    sketchBareTransition(Offset point, Iterable<SketchComponent> components,
+        double tol, Iterable<SketchPipe> pipes) {
+  if (sketchEndKindAt(point, components, tol) != SketchEndKind.free) return null;
+  final legs = <({SketchPipe pipe, Offset ray})>[];
+  for (final pipe in pipes) {
+    if (pipe.dimension?.isReference == true) continue;
+    final ray = _awayFrom(pipe, point, tol);
+    if (ray == null) continue;
+    legs.add((pipe: pipe, ray: ray));
+    if (legs.length > 2) return null;
+  }
+  if (legs.length != 2 || !_opposite(legs.first.ray, legs.last.ray)) return null;
+  final first = legs.first, last = legs.last;
+  IsoSpatialVector? outward(SketchPipe p) {
+    if (p is! SketchSpatialPipe) return null;
+    final v = (p as SketchSpatialPipe).spatialDirection;
+    return v == null || (p.a - point).distance < tol ? v : v * -1;
+  }
+  final a = outward(first.pipe), b = outward(last.pipe);
+  if (a != null && b != null && !(a.unit.dot(b.unit) < -.999999)) return null;
+  final x = _portSize(first.pipe, components, tol, pipes).dn;
+  final y = _portSize(last.pipe, components, tol, pipes).dn;
+  if (x == null || y == null || x <= 0 || y <= 0 || x == y) return null;
+  final large = x > y ? first : last, small = x > y ? last : first;
+  return (large: x > y ? x : y, small: x > y ? y : x,
+      largePipe: large.pipe, smallPipe: small.pipe, outlet: small.ray);
+}
+
+SketchPipeSize _portSize(SketchPipe pipe, Iterable<SketchComponent> components,
+    double tol, Iterable<SketchPipe> pipes) {
+  final known = pipe is SketchSizedPipe ? (pipe as SketchSizedPipe).pipeDn : null;
+  final sizes = <int>{if (known != null) known};
+  final parts = components is List<SketchComponent>
+      ? components
+      : components.toList(growable: false);
+  if (parts.any((c) => c.toolName == 'reducer') &&
+      sketchMidPhysicals(pipe, parts, tol)
+          .any((c) => c.toolName == 'reducer')) {
+    return const SketchPipeSize(issue: SketchSizeIssue.split);
+  }
   for (final endpoint in [pipe.a, pipe.b]) {
-    for (final it in components) {
+    for (final it in parts) {
       if (!_onPoint(it, endpoint, tol)) continue;
-      int? candidate;
-      if (it.toolName == 'tee') {
-        candidate = sketchIsReducingTee(it) &&
-                sketchLegRoleAt(pipe, endpoint, pipes, tol, component: it) ==
-                    SketchLegRole.branch
-            ? it.dnOut
-            : it.dn;
-      } else {
-        candidate = it.dnOut ?? it.dn;
+      if (sketchIsOletHeaderEnd(it, pipe, endpoint, pipes, tol)) continue;
+      int? candidate = it.dn;
+      if (it.toolName == 'tee' && sketchIsReducingTee(it)) {
+        final role = sketchLegRoleAt(pipe, endpoint, pipes, tol, component: it);
+        if (role == SketchLegRole.branch) candidate = it.dnOut;
+        if (role == SketchLegRole.unknown) continue;
+      } else if (it.toolName == 'reducer') {
+        final large = it.dn, small = it.dnOut;
+        if (large == null || small == null || small <= 0 || large <= small) {
+          return const SketchPipeSize(issue: SketchSizeIssue.incomplete);
+        }
+        final ray = _awayFrom(pipe, endpoint, tol);
+        final axis = it is SketchReducerAxis
+            ? (it as SketchReducerAxis).reducerAxis
+            : null;
+        if (ray == null) return const SketchPipeSize(issue: SketchSizeIssue.orientation);
+        if (axis == null) return const SketchPipeSize(issue: SketchSizeIssue.orientation);
+        if (!axis.isFinite || axis.magnitude < 1e-8) {
+          return const SketchPipeSize(issue: SketchSizeIssue.orientation);
+        }
+        final projected = axis.unit.projected;
+        final line = Offset(projected.x, projected.y);
+        if (line.distance < 1e-8) {
+          return const SketchPipeSize(issue: SketchSizeIssue.orientation);
+        }
+        final dot = (line.dx * ray.dx + line.dy * ray.dy) / line.distance;
+        if (!dot.isFinite || dot.abs() < .999) {
+          return const SketchPipeSize(issue: SketchSizeIssue.orientation);
+        }
+        final spatial = pipe is SketchSpatialPipe
+            ? (pipe as SketchSpatialPipe).spatialDirection
+            : null;
+        if (spatial != null) {
+          if (!spatial.isFinite || spatial.magnitude < 1e-8) {
+            return const SketchPipeSize(issue: SketchSizeIssue.orientation);
+          }
+          final actual =
+              axis.unit.dot(spatial.unit) * (endpoint == pipe.a ? 1 : -1);
+          if (actual.abs() < .999999 || actual.sign != dot.sign) {
+            return const SketchPipeSize(issue: SketchSizeIssue.orientation);
+          }
+        }
+        candidate = dot > 0 ? small : large;
       }
-      if (candidate != null) best = candidate;
+      if (candidate != null) sizes.add(candidate);
     }
   }
-  return best;
+  if (sizes.length > 1) {
+    return SketchPipeSize(
+      issue: SketchSizeIssue.conflict,
+      conflictingSizes: List.unmodifiable(sizes),
+    );
+  }
+  return SketchPipeSize(dn: sizes.singleOrNull);
 }
+
+int? sketchInferredDn(
+  SketchPipe pipe,
+  Iterable<SketchComponent> components,
+  double tol, {
+  Iterable<SketchPipe> pipes = const [],
+}) =>
+    sketchPipeSize(pipe, components, tol, pipes: pipes).dn;

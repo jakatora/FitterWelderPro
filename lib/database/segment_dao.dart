@@ -1,6 +1,7 @@
 import 'package:sqflite/sqflite.dart' show DatabaseExecutor;
 
 import '../models/segment.dart';
+import '../models/scan_omissions.dart';
 import '../models/iso_fitting.dart';
 import 'cut_mark_dao.dart';
 import 'local_record_owner.dart';
@@ -32,13 +33,24 @@ class SegmentDao {
   Future<int> nextSeqNo(String projectId) async {
     final (owner, db) = await _projects.ownerAndDb();
     await _projects.requireProject(db, projectId, owner);
+    return _nextNumber(db, projectId, owner);
+  }
+
+  // Even an omitted final run owns its original number. Do not mark a
+  // manual addition as the item the import notice says was left out.
+  static Future<int> _nextNumber(
+      DatabaseExecutor db, String projectId, LocalRecordOwner owner) async {
     final rows = await db.rawQuery(
-      'SELECT COALESCE(MAX(seq_no), 0) AS m FROM segments WHERE project_id = ?;',
-      [projectId],
+      'SELECT scan_omissions, (SELECT COALESCE(MAX(seq_no), 0) '
+      'FROM segments WHERE project_id = p.id) AS m '
+      'FROM projects p WHERE p.id = ? AND p.owner_scope = ?',
+      [projectId, owner.key],
     );
     owner.requireCurrent();
-    final m = (rows.first['m'] as num?)?.toInt() ?? 0;
-    return m + 1;
+    final row = rows.single;
+    final reserved = ScanOmissions.decode(row['scan_omissions'])?.total ?? 0;
+    final current = (row['m'] as num).toInt();
+    return (current > reserved ? current : reserved) + 1;
   }
 
   Future<void> insert(Map<String, Object?> row, {bool touchProject = false}) async {
@@ -278,11 +290,7 @@ class SegmentDao {
           limit: 1);
       var useSeq = seq;
       if (taken.isNotEmpty) {
-        final m = await txn.rawQuery(
-          'SELECT COALESCE(MAX(seq_no), 0) AS m FROM segments WHERE project_id = ?;',
-          [projectId],
-        );
-        useSeq = ((m.first['m'] as num?)?.toInt() ?? 0) + 1;
+        useSeq = await _nextNumber(txn, projectId, owner);
       }
       await txn.insert('segments', {...row, 'seq_no': useSeq});
       if (projects.single['stock_length_mm'] == deleted._project['stock_length_mm']) {

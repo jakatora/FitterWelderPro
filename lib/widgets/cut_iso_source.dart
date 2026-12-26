@@ -12,6 +12,8 @@ import '../services/bar_nesting.dart' show formatCutMm;
 import '../services/cut_list_summary.dart' show segmentLabel;
 import '../utils/decimal_input_text.dart';
 import '../services/iso_scanner_ai.dart';
+import '../services/local_iso_cut_origin.dart';
+import '../services/local_iso_dimensions.dart';
 import 'account_session_popup.dart';
 import 'iso_reference_photo.dart';
 import 'local_record_scope.dart';
@@ -68,7 +70,8 @@ class _CutIsoSourceState extends State<CutIsoSource> {
         unavailable();
         return;
       }
-      final header = AiScanResult.fromEnvelope(data).titleBlock;
+      final scan = AiScanResult.fromEnvelope(data);
+      final header = scan.titleBlock;
       final path = record?.imagePath;
       try {
         if (path == null) throw const FormatException();
@@ -88,6 +91,18 @@ class _CutIsoSourceState extends State<CutIsoSource> {
         return;
       }
       if (!active()) return;
+      String? verified;
+      if (data['localIso'] == true && data['localPins'] != null) {
+        final pins = data['localPins'];
+        final digest = await photo.fingerprint;
+        if (!active()) return;
+        if (pins is! Map || pins['sha256'] != digest) {
+          message('Oryginalne zdjęcie się zmieniło. Przywróć właściwy plik w archiwum ISO.',
+              'The original photo changed. Restore the matching file in ISO history.');
+          return;
+        }
+        verified = digest;
+      }
       final current = await scans.forProject(project.id, ref);
       if (!active()) return;
       if (current == null || current.imagePath != path) {
@@ -97,6 +112,11 @@ class _CutIsoSourceState extends State<CutIsoSource> {
       final draft = await scans.readCuts(ref);
       if (!active()) return;
       final reading = StoredIsoReading.fromDraft(current, draft);
+      final witnesses = <String, LocalIsoWitness>{};
+      final boxes = verified == null || reading.invalidReview
+          ? const <String, Rect>{}
+          : cutPinBoxes(ref, scan, segments, reading.reviewed, verified,
+              witnesses: witnesses);
       final preview = photo.preview;
       if (!mounted) return;
       // Do not carry a previous restore error over the photo controls.
@@ -106,6 +126,8 @@ class _CutIsoSourceState extends State<CutIsoSource> {
               project: project,
               segments: segments,
               preview: preview,
+              boxes: boxes,
+              witnesses: witnesses,
               reading: reading,
               header: header)));
     } catch (_) {
@@ -134,11 +156,15 @@ class _CompareCuts extends StatefulWidget {
       {required this.project,
       required this.segments,
       required this.preview,
+      required this.boxes,
+      required this.witnesses,
       required this.reading,
       required this.header});
   final Project project;
   final List<Segment> segments;
   final ImageProvider preview;
+  final Map<String, Rect> boxes;
+  final Map<String, LocalIsoWitness> witnesses;
   final StoredIsoReading reading;
   final AiTitleBlock header;
 
@@ -153,6 +179,13 @@ class _CompareCutsState extends State<_CompareCuts> {
     String size(double value) =>
         decimalDisplayText(value, stripTrailingZero: true);
     return 'Ø${size(piece.diameterMm)} × ${size(piece.wallThicknessMm)} mm';
+  }
+
+  void _move(int step) {
+    final next = index + step;
+    if (next >= 0 && next < widget.segments.length) {
+      setState(() => index = next);
+    }
   }
 
   Future<void> choose() async {
@@ -245,7 +278,15 @@ class _CompareCutsState extends State<_CompareCuts> {
         (split - offset).abs() < 0.00001 &&
         segment.startValueMm >= 0 &&
         segment.endValueMm >= 0;
+    final box = mismatch ? null : widget.boxes[segment.id];
+    final pinned = hasCutPin(segment);
+    final gaps = box == null ? 0 : verifiedCutGaps(segment, project.gapMm);
     return ScanPhotoComparison(
+        key: pinned ? ValueKey(segment.id) : null,
+        dimensions: [if (box != null) box],
+        offlineWitnesses: {
+          if (widget.witnesses[segment.id] case final w? when box != null) box:w,
+        },
         title: tr('Rysunek ISO', 'ISO drawing'),
         preview: widget.preview,
         fields:
@@ -275,32 +316,39 @@ class _CompareCutsState extends State<_CompareCuts> {
             ].whereType<String>().join(' · ')),
             const Divider(),
           ],
-          Row(children: [
-            IconButton.filledTonal(
-                key: const Key('cut-iso-prev'),
-                tooltip: tr('Poprzedni odcinek', 'Previous piece'),
-                onPressed: index > 0 ? () => setState(() => index--) : null,
-                icon: const Icon(Icons.chevron_left)),
-            Expanded(
-                child: TextButton(
-                    key: const Key('cut-iso-choose'),
-                    onPressed: length > 1 ? choose : null,
-                    child: Wrap(
-                        alignment: WrapAlignment.center,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          Text(
-                              '${tr('Odcinek', 'Piece')} ${index + 1} / $length',
-                              textAlign: TextAlign.center),
-                          if (length > 1) const Icon(Icons.arrow_drop_down),
-                        ]))),
-            IconButton.filledTonal(
-                key: const Key('cut-iso-next'),
-                tooltip: tr('Następny odcinek', 'Next piece'),
-                onPressed:
-                    index + 1 < length ? () => setState(() => index++) : null,
-                icon: const Icon(Icons.chevron_right)),
-          ]),
+          if (length > 1)
+            Row(children: [
+              IconButton.filledTonal(
+                  key: const Key('cut-iso-prev'),
+                  tooltip: tr('Poprzedni odcinek', 'Previous piece'),
+                  onPressed: index > 0 ? () => _move(-1) : null,
+                  icon: const Icon(Icons.chevron_left)),
+              Expanded(
+                  child: TextButton(
+                      key: const Key('cut-iso-choose'),
+                      onPressed: choose,
+                      child: Wrap(
+                          alignment: WrapAlignment.center,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Text(
+                                '${tr('Pozycja', 'Item')} ${index + 1} / $length',
+                                textAlign: TextAlign.center),
+                            const Icon(Icons.arrow_drop_down),
+                          ]))),
+              IconButton.filledTonal(
+                  key: const Key('cut-iso-next'),
+                  tooltip: tr('Następny odcinek', 'Next piece'),
+                  onPressed:
+                      index + 1 < length ? () => _move(1) : null,
+                  icon: const Icon(Icons.chevron_right)),
+            ]),
+          if (pinned && box == null && !mismatch && !reading.invalidReview)
+            Text(
+                tr('Dane odcinka się zmieniły. Sprawdź wymiar na całym rysunku.',
+                    'Piece details changed. Check the dimension on the full drawing.'),
+                key: const Key('cut-iso-pin-stale'),
+                style: theme.textTheme.titleSmall?.copyWith(color: theme.colorScheme.error)),
           const SizedBox(height: 8),
           Wrap(spacing: 12, children: [
             Text(
@@ -320,15 +368,22 @@ class _CompareCutsState extends State<_CompareCuts> {
                   fontWeight: FontWeight.bold)),
           Text('ISO ${mm(segment.isoMm)} $sign ${mm(offset.abs())} mm',
               style: theme.textTheme.bodyLarge),
-          if (showEnds)
+          if (showEnds || gaps > 0) ...[
             Wrap(spacing: 8, children: [
               Text(tr('Początek i koniec', 'Start and end'),
                   style: theme.textTheme.bodySmall),
               Text(
                   '${formatCutMm(segment.startValueMm)} + ${formatCutMm(segment.endValueMm)} mm',
                   style: theme.textTheme.labelMedium),
-            ])
-          else
+            ]),
+            if (gaps > 0)
+              Wrap(spacing: 8, children: [
+                Text(tr('Szczelina na spoinę', 'Gap per weld'),
+                    style: theme.textTheme.bodySmall),
+                Text('$gaps × ${decimalDisplayText(project.gapMm, stripTrailingZero: true)} mm',
+                    style: theme.textTheme.labelMedium),
+              ]),
+          ] else
             Text(
                 tr('Wymiar z projektu i łączna korekta',
                     'Project dimension and total adjustment'),
@@ -337,7 +392,9 @@ class _CompareCutsState extends State<_CompareCuts> {
           Text(
               reading.corrected || reading.invalidReview
                   ? tr('Pierwotny odczyt', 'Original reading')
-                  : tr('Odczyt z arkusza', 'Sheet reading'),
+                  : box != null && widget.witnesses[segment.id]?.entered == true
+                      ? tr('Wymiar wpisany ręcznie', 'Manually entered length')
+                      : tr('Odczyt z arkusza', 'Sheet reading'),
               style: theme.textTheme.labelLarge
                   ?.copyWith(color: theme.colorScheme.primary)),
           if (header.lineNumber != null)

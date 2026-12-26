@@ -26,7 +26,7 @@ class _RasterJunctions {
     for(var i=1;i<length;i++) {
       count++;
       if(_stroke(a+u*i.toDouble(),u)) {hits++;missing=0;}
-      else if(++missing>=3) return false;
+      else if(++missing>=3) { return false; }
     }
     return hits>=count*.70;
   }

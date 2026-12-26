@@ -155,7 +155,9 @@ class _ProteusArt {
     if (border == null) return null;
     final points = border.findElements('Coordinate').take(6).map(_xy).toList();
     if (points.length != 5 || points.any((p) => p == null) ||
-        points.first != points.last) return null;
+        points.first != points.last) {
+      return null;
+    }
     final corners = points.take(4).cast<Offset>().toList();
     if (corners.toSet().length != 4) return null;
     for (var i = 0; i < 4; i++) {

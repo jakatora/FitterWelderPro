@@ -67,12 +67,16 @@ class DrawingPhoto {
     if (source == DrawingSource.files) throw ArgumentError.value(source);
     final owner = await session.captureOwner();
     final camera = source == DrawingSource.camera;
+    // Keep fine dimension lines at capture resolution. IsoReferencePhoto
+    // enforces byte/pixel limits before decoding the preview, and the AI
+    // upload has its own independent size limit.
+    final resize = camera && target != DrawingTarget.isoScan;
     final file = await AndroidPhotoRecovery.pick(
         () => _picker.pickImage(
             source: camera ? ImageSource.camera : ImageSource.gallery,
-            maxHeight: camera ? 3600 : null,
-            maxWidth: camera ? 3600 : null,
-            imageQuality: camera ? 92 : null,
+            maxHeight: resize ? 3600 : null,
+            maxWidth: resize ? 3600 : null,
+            imageQuality: resize ? 92 : null,
             requestFullMetadata: false),
         owner: owner,
         drawingTarget: target);

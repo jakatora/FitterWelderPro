@@ -1,7 +1,10 @@
 import 'dart:io';
-import 'dart:ui' as ui;
-import 'package:flutter/material.dart';
 import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart' show compute;
+import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 import 'package:uuid/uuid.dart';
 
@@ -10,11 +13,25 @@ import '../services/heat_photo_storage.dart';
 import '../services/iso_scanner_ai.dart';
 import 'scan_photo_comparison.dart';
 
+String _sha(Uint8List bytes) => sha256.convert(bytes).toString();
+
 /// Snapshot what the user actually compared. The gallery file may be temporary
 /// or may change while this screen is open. No archive file before approval.
 class IsoReferencePhoto {
-  IsoReferencePhoto._(this._bytes, this._extension);
+  IsoReferencePhoto._(this._bytes, this._extension, this.size);
+  final Size size;
   final Uint8List _bytes;
+  String? _digest;
+  Future<String> get fingerprint async {
+    final cached = _digest;
+    if (cached != null) return cached;
+    final value = _bytes.length <= 512 * 1024
+        ? _sha(_bytes)
+        : await compute(_sha, _bytes);
+    _digest = value;
+    return value;
+  }
+
   // The viewer, request and archived file must describe the same selection.
   Uint8List get bytes => _bytes.asUnmodifiableView();
   bool sameBytes(IsoReferencePhoto other) {
@@ -24,6 +41,7 @@ class IsoReferencePhoto {
     }
     return true;
   }
+
   final String _extension;
   static const maxBytes = 25 * 1024 * 1024;
   late final ImageProvider preview = ResizeImage(MemoryImage(_bytes),
@@ -45,10 +63,12 @@ class IsoReferencePhoto {
     }
     final bytes = data.takeBytes();
     if (bytes.length != size) throw const FormatException();
+    late final Size pixels;
     final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
     try {
       final image = await ui.ImageDescriptor.encoded(buffer);
       try {
+        pixels = Size(image.width.toDouble(), image.height.toDouble());
         if (image.width * image.height > 64000000) {
           throw const FormatException('size');
         }
@@ -68,7 +88,7 @@ class IsoReferencePhoto {
     } finally {
       buffer.dispose();
     }
-    return IsoReferencePhoto._(bytes, extension);
+    return IsoReferencePhoto._(bytes, extension, pixels);
   }
 
   // The OS may stop the process after the file was created but before
@@ -83,7 +103,8 @@ class IsoReferencePhoto {
       final cutoff = DateTime.now().subtract(const Duration(days: 1));
       final candidates = <String>[];
       await for (final entry in dir.list(followLinks: false)) {
-        if (entry is File && _scanName.hasMatch(p.basename(entry.path)) &&
+        if (entry is File &&
+            _scanName.hasMatch(p.basename(entry.path)) &&
             (await entry.lastModified()).isBefore(cutoff)) {
           candidates.add(entry.path);
         }
@@ -99,7 +120,8 @@ class IsoReferencePhoto {
   Future<String> saveCopy() async {
     final dir = await heatPhotosDirectory();
     await dir.create(recursive: true);
-    final file = File(p.join(dir.path, 'iso-scan-${const Uuid().v4()}$_extension'));
+    final file =
+        File(p.join(dir.path, 'iso-scan-${const Uuid().v4()}$_extension'));
     try {
       await file.writeAsBytes(_bytes, flush: true);
       return file.path;

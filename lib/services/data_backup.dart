@@ -347,6 +347,8 @@ List<Map<String, Object?>> prepareRows({
     final projected = <String, Object?>{};
     for (final entry in row.entries) {
       if (!liveColumns.contains(entry.key)) continue;
+      // Never trust a recognition cache from an imported file.
+      if (table == 'iso_scans' && entry.key == 'local_ink') continue;
       projected[entry.key] = entry.value;
     }
     if (projected.isEmpty) continue;
@@ -1299,6 +1301,9 @@ Future<void> pruneWeldParamsSnapshot(Database db, String owner) async {
     if (tables.isEmpty) continue;
     found = true;
     final columns = await db.rawQuery('PRAGMA table_info($table)');
+    if (table == 'iso_scans' && columns.any((r) => r['name'] == 'local_ink')) {
+      await db.update(table, {'local_ink': null}, where: 'local_ink IS NOT NULL');
+    }
     if (columns.any((r) => r['name'] == 'owner_scope')) {
       await db.delete(table, where: 'owner_scope != ?', whereArgs: [owner]);
     } else if (table == 'projects') {
@@ -1668,15 +1673,35 @@ Future<void> _refill(
           ownedRow['owner_scope'] = weldParamsOwner;
           if (entry.key == 'weld_journal') {
             ownedRow['id'] = journalIdMap[ownedRow['id']] ?? ownedRow['id'];
+            final segment = ownedRow['cut_segment_id'];
+            if (segment != null && projectTree != null) {
+              ownedRow['cut_segment_id'] =
+                  projectTree.segmentMap[segment] ?? segment;
+            }
             final cut = ownedRow['project_id'];
             if (cut != null && projectTree != null) {
               final mapped = projectTree.projectMap[cut];
               if (mapped != null) {
                 ownedRow['project_id'] = mapped;
+                // The CUT journal duplicate guard also embeds the source ID.
+                // Remap only its exact slot, never a project name or a free note.
+                final notes = ownedRow['notes'];
+                if (cut is String && cut.isNotEmpty && mapped != cut &&
+                    notes is String &&
+                    (notes.contains('Z trasy CUT · ') ||
+                        notes.contains('From CUT route · '))) {
+                  final marker = RegExp(
+                    ' · CUT-SLOT:${RegExp.escape(cut)}:'
+                    r'(?=\d+:(?:start|end|join\d+)(?:\s|$|·))',
+                  );
+                  ownedRow['notes'] = notes.replaceAll(marker, ' · CUT-SLOT:$mapped:');
+                }
               } else if (projectTree.foreignProjects.contains(cut) ||
                   projectTree.droppedProjects.contains(cut)) {
                 // Keep the weld and its historical name, never a foreign link.
                 ownedRow['project_id'] = null;
+                ownedRow['cut_slot'] = null;
+                ownedRow['cut_segment_id'] = null;
               }
             }
           } else if (parentStates.containsKey(entry.key)) {

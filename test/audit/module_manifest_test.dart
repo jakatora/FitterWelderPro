@@ -19,6 +19,7 @@ Set<String> discoverPublicScreens(Directory root) {
         final path = file.path.replaceAll('\\', '/');
         return (path.startsWith('lib/screens/') &&
                 path.endsWith('_screen.dart')) ||
+            path == 'lib/screens/weld_game.dart' ||
             path == 'lib/widgets/tool_tiles.dart' ||
             (path.contains('/modules/') &&
                 path.contains('/ui/') &&

@@ -1,4 +1,7 @@
 import 'scan_sheet.dart';
+import 'scan_omissions.dart';
+
+export 'scan_omissions.dart';
 
 /// How a job is identified on paper: the line, the isometric and its
 /// revision, the client and the piping class. The fitter reads them off the
@@ -159,6 +162,7 @@ class Project {
   /// Sheet at CUT creation. Later edits to the archived scan do not change it.
   final String? printedSheet;
   final bool sheetEdited;
+  final ScanOmissions? scanOmissions;
 
   // ── v22: identification (all optional) ─────────────────────────────────
   final String? lineNo;
@@ -182,6 +186,7 @@ class Project {
     this.scanRef,
     this.printedSheet,
     this.sheetEdited = false,
+    this.scanOmissions,
     this.lineNo,
     this.isoNo,
     this.isoRev,
@@ -216,6 +221,7 @@ class Project {
       scanRef: r['scan_ref'] is String ? r['scan_ref'] as String : null,
       printedSheet: sheet?.label,
       sheetEdited: sheet?.edited ?? false,
+      scanOmissions: ScanOmissions.decode(r['scan_omissions']),
       lineNo: identity.lineNo,
       isoNo: identity.isoNo,
       isoRev: identity.isoRev,

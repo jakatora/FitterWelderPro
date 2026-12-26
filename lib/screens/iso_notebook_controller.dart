@@ -664,8 +664,8 @@ class IsoNotebookController extends ChangeNotifier {
     if (s == null) return const [];
     final m = s._currentMapping;
     return [
-      for (final it in s._items)
-        if (it is _Seg && it.t == _Tool.pipe) _pipeAxisTagText(it, m),
+      for (final (i, pipe) in s._pipes.indexed)
+        _pipeAxisTagText(pipe, m, reversed: s._reversedForReading.contains(i)),
     ];
   }
 

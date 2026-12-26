@@ -314,17 +314,19 @@ class _AuthorContactState extends State<AuthorContactButton> {
         await TradeContacts.reply(contact.id, true);
       }
     } catch (_) {
-      if (mounted && session == revision)
+      if (mounted && session == revision) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
             content: Text(context.tr(
                 pl: 'Nie udało się potwierdzić zaproszenia.',
                 en: 'Could not confirm the invitation.'))));
+      }
     } finally {
-      if (mounted && session == revision)
+      if (mounted && session == revision) {
         setState(() {
           busy = false;
           relationship = lookup();
         });
+      }
     }
   }
 
@@ -334,12 +336,13 @@ class _AuthorContactState extends State<AuthorContactButton> {
     return FutureBuilder<TradeContact?>(
         future: relationship,
         builder: (context, snap) {
-          if (snap.hasError)
+          if (snap.hasError) {
             return OutlinedButton.icon(
                 onPressed: () => setState(() => relationship = lookup()),
                 icon: const Icon(Icons.refresh),
                 label: Text(tr(
                     pl: 'Ponów odczyt kontaktu', en: 'Retry contact status')));
+          }
           final row = snap.data;
           final done = row != null && (row.accepted || row.outgoing);
           final label = row == null
@@ -349,11 +352,12 @@ class _AuthorContactState extends State<AuthorContactButton> {
                   : row.outgoing
                       ? tr(pl: 'Zaproszenie wysłane', en: 'Invitation sent')
                       : tr(pl: 'Przyjmij zaproszenie', en: 'Accept invitation');
-          if (done)
+          if (done) {
             return Chip(
                 avatar:
                     Icon(row.accepted ? Icons.check : Icons.schedule, size: 18),
                 label: Text(label));
+          }
           return OutlinedButton.icon(
               onPressed: busy || snap.connectionState != ConnectionState.done
                   ? null

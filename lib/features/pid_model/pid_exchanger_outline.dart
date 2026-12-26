@@ -69,8 +69,9 @@ List<PidGraphicExchanger> printedPlateExchangers(img.Image page) {
             var score=0;
             for(var j=1;j<=10;j++){
               final pos=u+(j/11-.5)*width*slope, v=j/11;
-              if(mark(pos,v))score+=2;
-              else if(mark(pos-1,v) || mark(pos+1,v))score++;
+              if(mark(pos,v)) {
+                score+=2;
+              } else if(mark(pos-1,v) || mark(pos+1,v)){score++;}
             }
             hits=math.max(hits,score);
           }
@@ -120,7 +121,9 @@ List<PidGraphicExchanger> printedPlateExchangers(img.Image page) {
               return hits>=8;
             }
             if([(first,-1.0),(last,1.0)].any((end)=>
-                railContinues(end.$1,end.$2,0) && railContinues(end.$1,end.$2,1))) continue;
+                railContinues(end.$1,end.$2,0) && railContinues(end.$1,end.$2,1))) {
+              continue;
+            }
             var best=0;
             for(final inset in [.10,.14,.18]) {
               for(final spread in [.64,.7,.76]) {

@@ -64,6 +64,9 @@ part of 'iso_notebook_screen.dart';
 // FORMAT 7 marks measurements awaiting verification. A reader that drops
 // needsCheck would turn a preliminary value into a cut on the shop floor.
 //
+// FORMAT 8 retains the nominal size of a standalone scanned pipe.
+// Earlier readers infer the size from fittings and would lose this DN.
+//
 // EVOLVING THE FORMAT: a new field that an older build would drop on its
 // next autosave MUST bump [kIsoSketchFormatVersion]. An older build refuses a
 // newer format (it starts a fresh sketch and leaves the stored one alone),
@@ -74,7 +77,7 @@ part of 'iso_notebook_screen.dart';
 // ═══════════════════════════════════════════════════════════════════════════
 
 /// Version of the JSON document written into `iso_drawings.json`.
-const int kIsoSketchFormatVersion = 7;
+const int kIsoSketchFormatVersion = 8;
 
 /// The stored sketch cannot be opened by this build.
 class IsoSketchFormatException implements Exception {
@@ -145,7 +148,12 @@ Map<String, Object?> _encodeItem(_Item it) {
       'a': _encodeOffset(it.a),
       'b': _encodeOffset(it.b),
       'slope': it.slope,
+      if (it.scanWall case final wall?)
+        'scanWall': {'dn': wall.dn, 'od': wall.od, 'mm': wall.mm,
+          'individual': wall.individual},
+      if (it.photoNumber != null) 'photoNumber': it.photoNumber,
       'insulated': it.insulated,
+      if (it.pipeDn != null) 'pipeDn': it.pipeDn,
       'calc': it.calc == null ? null : _encodeCalc(it.calc!),
       if (it.spatialDirection != null)
         'spatialDirection': it.spatialDirection!.toJson(),
@@ -159,11 +167,13 @@ Map<String, Object?> _encodeItem(_Item it) {
       'dir': it.dir,
       'dir2': it.dir2,
       'label': it.label,
+      if (it.scanRef.isNotEmpty) 'scanRef': it.scanRef,
       'dn': it.dn,
       'elbowSubtype': it.elbowSubtype?.name,
       'cteMm': it.cteMm,
       'physicalLengthMm': it.physicalLengthMm,
       'dnOut': it.dnOut,
+      if (it.reducerWeld) 'reducerWeld': true,
       'endA': it.endA?.name,
       'endB': it.endB?.name,
       if (it.spatialTee != null) 'spatialTee': it.spatialTee!.toJson(),
@@ -185,7 +195,9 @@ Map<String, Object?> _encodeItem(_Item it) {
 }
 
 Map<String, Object?> _encodeIsoSketch(_IsoSketch s) => {
-      'format': s.items.whereType<_Seg>().any((it) => it.calc?.needsCheck == true)
+      'format': s.items.whereType<_Seg>().any((it) => it.pipeDn != null)
+          ? 8
+          : s.items.whereType<_Seg>().any((it) => it.calc?.needsCheck == true)
           ? 7
           : s.items.any((it) => it is _Comp && it.spatialTee != null)
               ? 6
@@ -369,13 +381,35 @@ _Item _decodeItem(Object? raw) {
       final insulated = raw['insulated'] ?? false;
       if (insulated is! bool) throw const _UnreadableItem();
       final a = _decodeOffset(raw['a']), b = _decodeOffset(raw['b']);
+      final dn = raw['pipeDn'];
+      if (raw.containsKey('pipeDn') &&
+          (tool != _Tool.pipe || dn is! int || dn <= 0)) {
+        throw const _UnreadableItem();
+      }
+      SketchScanWall? wall;
+      if (raw.containsKey('scanWall')) {
+        final data = raw['scanWall'];
+        if (tool != _Tool.pipe || data is! Map || data['dn'] is! int ||
+            data['od'] is! num || data['mm'] is! num || data['individual'] is! bool) {
+          throw const _UnreadableItem();
+        }
+        wall = SketchScanWall(data['dn'] as int, (data['od'] as num).toDouble(),
+            (data['mm'] as num).toDouble(), individual: data['individual'] as bool);
+        if (!wall.standardOd) throw const _UnreadableItem();
+      }
       return _Seg(
         a,
         b,
         tool,
         calc: raw['calc'] == null ? null : _decodeCalc(raw['calc']),
         slope: _string(raw['slope']),
+        photoNumber: switch (raw['photoNumber']) {
+          final int n when tool == _Tool.pipe && n > 0 && n <= 100 => n,
+          _ => null,
+        },
         insulated: insulated,
+        pipeDn: dn as int?,
+        scanWall: wall,
         spatialDirection:
             _decodeSpatialDirection(raw['spatialDirection'], a, b, tool),
       );
@@ -389,11 +423,13 @@ _Item _decodeItem(Object? raw) {
         dir: _decodeHeading(raw['dir']) ?? 0,
         dir2: _decodeHeading(raw['dir2']),
         label: _string(raw['label']),
+        scanRef: _scanFittingTag(raw['scanRef']),
         dn: _optionalInt(raw['dn']),
         elbowSubtype: subtype,
         cteMm: _optionalInt(raw['cteMm']),
         physicalLengthMm: _optionalInt(raw['physicalLengthMm']),
         dnOut: _optionalInt(raw['dnOut']),
+        reducerWeld: tool == _Tool.weld && raw['reducerWeld'] == true,
         endA: _optionalEnum(_endByName, raw['endA']),
         endB: _optionalEnum(_endByName, raw['endB']),
         spatialTee: _decodeSpatialTee(raw['spatialTee'], tool),
@@ -433,6 +469,10 @@ _IsoSketch _decodeIsoSketch(Object? raw) {
     throw const IsoSketchFormatException('items is not a list');
   }
 
+  if (format < 8 &&
+      itemsRaw.any((it) => it is Map && it.containsKey('pipeDn'))) {
+    throw const IsoSketchFormatException('pipe DN requires format 8');
+  }
   if (format < 7 && itemsRaw.any((it) =>
       it is Map && it['calc'] is Map && (it['calc'] as Map).containsKey('needsCheck'))) {
     throw const IsoSketchFormatException('measurement review requires format 7');

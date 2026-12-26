@@ -17,22 +17,30 @@ List<PipeTrace> _rectangularValveSymbols(List<_Pocket> pockets, Uint8List ink,
           if ((a.center-b.center).distanceSquared>1225 ||
               math.min(a.area,b.area)<.47*math.max(a.area,b.area) ||
               math.min(a.w,b.w)<.65*math.max(a.w,b.w) ||
-              math.min(a.h,b.h)<.65*math.max(a.h,b.h)) continue;
+              math.min(a.h,b.h)<.65*math.max(a.h,b.h)) {
+            continue;
+          }
           final box=a.bounds.expandToInclude(b.bounds),W=box.width,H=box.height;
           final dd=a.center-b.center,dx=dd.dx.abs()/W,dy=dd.dy.abs()/H;
           final length=box.longestSide,width=box.shortestSide;
           if(width<7 || length<12 || length/width<1.35 || length/width>3.2 ||
-              dx<.23 || dx>.63 || dy<.22 || dy>.62) continue;
+              dx<.23 || dx>.63 || dy<.22 || dy>.62) {
+            continue;
+          }
           final occupied=(a.area+b.area)/(W*H);
           final overlap=a.bounds.intersect(b.bounds);
           if(occupied<.48 || occupied>.87 || overlap.width<math.min(a.w,b.w)*.27 ||
-              overlap.height<math.min(a.h,b.h)*.27) continue;
+              overlap.height<math.min(a.h,b.h)*.27) {
+            continue;
+          }
           // Bounds use half-open pixel cells; the last pixel centre is at right-1.
           final center=box.center-const Offset(.5,.5);
           final offset=(a.center+b.center)*.5-center;
           if(offset.dx.abs()>W*.12 || offset.dy.abs()>H*.12 ||
               center.dx<length*.9 || center.dy<length*.9 ||
-              center.dx>w-length*.9 || center.dy>h-length*.9) continue;
+              center.dx>w-length*.9 || center.dy>h-length*.9) {
+            continue;
+          }
           final vertical=H>W;
           double best=0, bestSlope=0;
           for(final slope in [0.0,-.05,.05,-.10,.10,-.15,.15,-.20,.20]) {

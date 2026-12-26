@@ -61,7 +61,9 @@ img.Image? _digitsOnPaper(Uint8List tone,int w,int h) {
     }
     final dx=r-l+1,dy=b-t+1;
     if(dy<12 || dy>h*.75 || dx<3 || dx>w*.55 ||
-        ((t+b)/2-h/2).abs()>h*.35 || ((l+r)/2-w/2).abs()>w*.44) continue;
+        ((t+b)/2-h/2).abs()>h*.35 || ((l+r)/2-w/2).abs()>w*.44) {
+      continue;
+    }
     left=math.min(left,l);right=math.max(right,r);top=math.min(top,t);bottom=math.max(bottom,b);
     for(var j=0;j<tail;j++){keep[q[j]]=1;}
   }

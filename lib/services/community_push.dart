@@ -38,11 +38,18 @@ class CommunityPush extends ChangeNotifier {
 
   _Session? _active;
   _Session? _stopping;
+  _Session? _unconfirmed;
+  bool get needsSync => enabled && _unconfirmed == _session;
   bool get enabled => _active != null && _active == _session;
   bool get pendingRemoval => _stopping != null && _stopping == _session;
 
-  void _state({_Session? active, _Session? stopping}) {
-    if (_active == active && _stopping == stopping) return;
+  void _state(
+      {_Session? active, _Session? stopping, bool unconfirmed = false}) {
+    final retry = unconfirmed ? active : null;
+    if (_active == active && _stopping == stopping && _unconfirmed == retry) {
+      return;
+    }
+    _unconfirmed = retry;
     _active = active;
     _stopping = stopping;
     notifyListeners();
@@ -98,7 +105,7 @@ class CommunityPush extends ChangeNotifier {
           await _revoke(session, await SharedPreferences.getInstance());
           return;
         }
-        await _register(token, session);
+        await _refreshRegistration(session, token: token);
       }).catchError((_) {}));
     });
   }
@@ -136,6 +143,18 @@ class CommunityPush extends ChangeNotifier {
 
   Future<void> _register(String token, _Session session) =>
       _device(session, token: token);
+
+  // A stored opt-in is still revocable while the server is unreachable.
+  Future<void> _refreshRegistration(_Session session, {String? token}) async {
+    try {
+      await _register(token ?? await _token(), session);
+      _check(session);
+      _state(active: session);
+    } catch (_) {
+      if (_session == session) _state(active: session, unconfirmed: true);
+      rethrow;
+    }
+  }
 
   Future<String> _token() async {
     final fcm = FirebaseMessaging.instance;
@@ -176,13 +195,13 @@ class CommunityPush extends ChangeNotifier {
         await _revoke(session, prefs);
         return;
       }
-      _state(active: session);
+      _state(active: session, unconfirmed: needsSync);
       final first = await fcm.getInitialMessage();
       _check(session);
       if (first?.data['screen'] == 'activity') {
         _opened.add(activityId(first!.data));
       }
-      await _register(await _token(), session);
+      await _refreshRegistration(session);
     });
   }
 

@@ -407,6 +407,96 @@ class _AccountScreenState extends State<AccountScreen> {
     );
   }
 
+  Future<void> _previewProfile(bool extended) async {
+    FocusScope.of(context).unfocus();
+    // Only copy public fields. The sheet must never receive the account object.
+    final signature = name.text.trim();
+    final listed = publicProfile;
+    final experience = int.tryParse(years.text.trim()) ?? 0;
+    final methods = processes.toList()..sort();
+    final tr = context.tr;
+    final details = <String, String>{
+      if (listed) ...{
+        tr(pl: 'Zawód', en: 'Trade'): profession.text.trim(),
+        if (experience > 0)
+          tr(pl: 'Doświadczenie w latach', en: 'Years of experience'): '$experience',
+        tr(pl: 'Metody pracy', en: 'Processes'): methods.join(' · '),
+        tr(pl: 'Kwalifikacje', en: 'Qualifications'): qualifications.text.trim(),
+        if (extended)
+          for (final field in TradeField.values)
+            if (_shared.contains(field))
+              tr(pl: field.pl, en: field.en): _trade[field]!.text.trim(),
+      }
+    }..removeWhere((_, value) => value.isEmpty);
+    await showOwnerBoundBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) {
+        final theme = Theme.of(ctx);
+        final colors = theme.colorScheme;
+        return SafeArea(
+          top: false,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(ctx).height * .76),
+            child: SingleChildScrollView(
+              key: const Key('public-profile-draft'),
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(tr(pl: 'Co zobaczą inni?', en: 'What will others see?'),
+                      style: theme.textTheme.titleLarge),
+                  const SizedBox(height: 6),
+                  Text(tr(pl: 'Tak będzie wyglądać Twój profil po zapisaniu zmian.',
+                          en: 'How your board profile will look after saving.'),
+                      style: theme.textTheme.bodyMedium?.copyWith(color: colors.onSurfaceVariant)),
+                  const SizedBox(height: 16),
+                  Material(
+                    color: colors.surfaceContainerHigh,
+                    borderRadius: BorderRadius.circular(16),
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(children: [
+                            Icon(listed ? Icons.public : Icons.lock_outline,
+                                color: colors.primary),
+                            const SizedBox(width: 12),
+                            Expanded(child: Text(signature.isEmpty
+                              ? tr(pl: 'Podpis z konta', en: 'Account display name')
+                              : signature, style: theme.textTheme.titleMedium)),
+                          ]),
+                          if (details.isEmpty) ...[
+                            const SizedBox(height: 10),
+                            Text(tr(pl: 'Przy wpisach będzie widoczny tylko podpis.',
+                                    en: 'Only your display name will appear on posts.')),
+                          ],
+                          for (final d in details.entries) ...[
+                            const SizedBox(height: 12),
+                            Text(d.key, style: theme.textTheme.labelLarge?.copyWith(color: colors.primary)),
+                            Text(d.value, style: theme.textTheme.bodyLarge),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  FilledButton(
+                    key: const Key('profile-preview-back'),
+                    onPressed: () => Navigator.pop(ctx),
+                    child: Text(tr(pl: 'Wróć do edycji', en: 'Back to editing')),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   Widget _privacy(bool extended) {
     final tr = context.tr;
     final theme = Theme.of(context);
@@ -490,6 +580,14 @@ class _AccountScreenState extends State<AccountScreen> {
             ),
           ],
         ),
+        const SizedBox(height: 12),
+        if (extended || !publicProfile || stamp.text.trim().isEmpty)
+          OutlinedButton.icon(
+            key: const Key('preview-public-profile'),
+            onPressed: () => _previewProfile(extended),
+            icon: const Icon(Icons.visibility_outlined),
+            label: Text(tr(pl: 'Podgląd profilu na tablicy', en: 'Preview board profile')),
+          ),
         const SizedBox(height: 18),
       ],
     );

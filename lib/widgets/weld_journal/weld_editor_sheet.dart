@@ -1252,6 +1252,18 @@ class _WeldEditorSheetState extends State<WeldEditorSheet> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (e.cutLocation(english: context.language == AppLanguage.en)
+            case final location?)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Row(children: [
+              Icon(Icons.account_tree_outlined, size: 18,
+                  color: Theme.of(context).colorScheme.primary),
+              const SizedBox(width: 8),
+              Expanded(child: Text(location, key: const Key('weld-cut-source'),
+                  style: Theme.of(context).textTheme.titleSmall)),
+            ]),
+          ),
         if (e.isDeleted)
           Container(
             margin: const EdgeInsets.only(bottom: 10),
@@ -1617,6 +1629,7 @@ class _WeldEditorSheetState extends State<WeldEditorSheet> {
         ),
         const SizedBox(height: 12),
         TextField(
+          key: const Key('weld-notes'),
           controller: _notes,
           maxLines: 3,
           decoration: _dec('Uwagi', 'Notes',

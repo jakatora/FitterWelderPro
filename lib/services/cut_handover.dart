@@ -243,6 +243,8 @@ class CutHandover {
   /// Only generated totals go to the clipboard. All free text stays local.
   String report(bool en) => [
         en ? 'CUT · Work summary' : 'CUT · Stan prac',
+        if (project.scanOmissions case final skipped?)
+          skipped.description(english: en),
         for (final section in sections(en))
           '${section.title} — ${section.summary}',
         notice(en),

@@ -12,6 +12,7 @@ import '../database/component_library_dao.dart';
 import '../i18n/app_language.dart';
 import '../models/library_component.dart';
 import '../models/project.dart';
+import '../widgets/scan_import_notice.dart';
 import '../models/segment.dart';
 import '../models/iso_fitting.dart';
 import '../services/piece_marks.dart';
@@ -372,6 +373,7 @@ class _FitterScreenState extends State<_FitterBody> {
             if (!mounted || !widget.session.isCurrent) throw const SegmentNoLongerExists();
             await _segmentDao.insert({
               'id': segId, 'project_id': p.id, 'seq_no': seq,
+              'iso_origin': Segment.manualCutOrigin,
               'diameter_mm': route.diameterMm, 'wall_thickness_mm': wall,
               ..._measuredColumns(result), 'created_at': now, 'updated_at': now,
             }, touchProject: true);
@@ -513,6 +515,10 @@ class _FitterScreenState extends State<_FitterBody> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            if (project.scanOmissions case final skipped?) ...[
+              ScanImportNotice(omissions: skipped),
+              const SizedBox(height: 10),
+            ],
             if (project.printedSheet case final sheet?) ...[
               Text(project.sheetEdited
                   ? context.tr(pl: 'Arkusz po korekcie · $sheet', en: 'Corrected sheet · $sheet')

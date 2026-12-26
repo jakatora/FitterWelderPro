@@ -116,11 +116,12 @@ class _PidContinuationViewState extends State<PidContinuationView> {
       if (!active) return;
       final data = (name: choice.name, bytes: bytes);
       await check(key, data);
-      if (active)
+      if (active) {
         setState(() {
           picked[key] = data;
           checkedName = choice.name;
         });
+      }
     } catch (_) {
       if (active) setState(() => unreadable++);
     } finally {

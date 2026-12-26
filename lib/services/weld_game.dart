@@ -8,7 +8,18 @@ class CommunityScore {
         answers = o['answers'] as int,
         guesses = o['guesses'] as int,
         played = o['played'] as int,
-        exact = o['exact'] as int;
+        exact = o['exact'] as int {
+    if (posts < 0 ||
+        answers < 0 ||
+        guesses < 0 ||
+        exact < 0 ||
+        played < exact ||
+        guesses < 20 * exact ||
+        guesses > 20 * exact + 10 * (played - exact) ||
+        (o.containsKey('total') && total != o['total'])) {
+      throw const FormatException('Inconsistent community score');
+    }
+  }
 }
 
 class WeldRound {
@@ -23,12 +34,27 @@ class WeldRound {
         guess = o['guess'] as int?,
         answer = o['answer'] as int?,
         points = o['points'] as int? {
-    if (!post.isWeld ||
+    if (attempts < 0 ||
+        (guess != null && (attempts == 0 || post.mine == true)) ||
+        [answer, guess].whereType<int>().any((v) => v < 1 || v > 2000) ||
+        !post.isWeld ||
         !post.hasPhoto ||
         post.room != 'board' ||
         (answer != null) != (post.mine == true || guess != null) ||
         (points != null) != (guess != null)) {
       throw const FormatException('Incomplete weld round');
+    }
+    if (guess != null) {
+      // Check the contract using the same inclusive integer boundaries as the server.
+      final distance = (guess! - answer!).abs() * 100;
+      final expected = distance == 0
+          ? 20
+          : distance <= answer! * 5
+              ? 10
+              : distance <= answer! * 10
+                  ? 5
+                  : 0;
+      if (points != expected) throw const FormatException('Inconsistent award');
     }
   }
 }
@@ -61,7 +87,16 @@ extension WeldGameApi on ChatService {
         .map((o) => WeldRound.fromJson(o as Map<String, dynamic>))
         .toList();
     final next = body['next'] as int?;
-    if ((post != null && (items.length != 1 || items.single.post.id != post)) ||
+    if (items.map((r) => r.post.id).toSet().length != items.length ||
+        items.any((r) =>
+            (before != null && r.post.id >= before) ||
+            switch (view) {
+              'pending' => r.guess != null || r.post.mine == true,
+              'played' => r.guess == null,
+              'mine' => r.post.mine != true,
+              _ => false,
+            }) ||
+        (post != null && (items.length != 1 || items.single.post.id != post)) ||
         (next != null &&
             (items.isEmpty ||
                 items.last.post.id != next ||

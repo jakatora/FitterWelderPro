@@ -7,6 +7,7 @@ import '../../widgets/local_record_scope.dart';
 import '../../widgets/account_session_popup.dart';
 import '../../services/help_search.dart' show normalizeForSearch;
 import 'pid_guide.dart';
+import 'pid_practice.dart';
 import 'pid_catalog.dart' show EvrbSlot;
 import 'pid_info.dart';
 import 'pid_pipe_flow_mark.dart';
@@ -17,6 +18,7 @@ import 'pid_reader.dart';
 import 'pid_viewport.dart' show drawingRect;
 
 part 'pid_photo_search.dart';
+part 'pid_first_steps.dart';
 part 'pid_sheet_arrows.dart';
 part 'pid_work_ui.dart';
 part 'pid_work_export_view.dart';
@@ -193,6 +195,7 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
   // Keep the tap in original photo coordinates, independent of rotation.
   (Offset, Set<PipeTrace>)? _crossing;
   _PhotoSelection? selection;
+  late List<_PhotoHit> _points;
   Offset? unknown;
   Map<String,PidWorkEntry>? workEntries;
   bool workError = false;
@@ -288,6 +291,7 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
   @override
   void initState() {
     super.initState();
+    _points = _readingPoints(widget);
     targets = _WorkTargets(widget);
     readWork().then((_) {
       if (!mounted || !widget.revealOnOpen) return;
@@ -308,6 +312,10 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
   @override
   void didUpdateWidget(PidPhotoReader old) {
     super.didUpdateWidget(old);
+    if (!identical(old.drawing, widget.drawing) || !identical(old.parts,widget.parts) || !identical(old.notes,widget.notes)) {
+      if(identical(selection?.hits,_points)) selection=null;
+      _points = _readingPoints(widget);
+    }
     if (old.turns != widget.turns) {
       targets = _WorkTargets(widget);
       hover = null;
@@ -415,7 +423,10 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
     final hit = result.hits[result.index];
     // Leave room to compare a repeated tag with the local branch. Include
     // a known arrow only if the printed label will still be legible.
-    if (!_isRepeated(hit.mark.note)) {
+    if (identical(result.hits,_points) && hit.mark.note != null) {
+      // Keep the surrounding instrument circle, its number and nearby line visible.
+      frameRegion(hit.region,marginFactor:6);
+    } else if (!_isRepeated(hit.mark.note)) {
       frameRegion(hit.region);
     } else if (math.max(widget.drawing.width, widget.drawing.height) <=
         hit.region.longestSide * 7) {
@@ -737,8 +748,11 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
     final repeated = _isRepeated(n);
     final code = info?.instrumentCode;
     final entry = guideForPart(info, guide) ?? guideForMark(code ?? raw, guide);
+    final possibleValve = _possibleValve(info);
     final title = n?.text ??
-        (code != null
+        (possibleValve
+            ? _possibleValveTitle(info!, pl)
+            : code != null
             ? [if (!info!.tag.toUpperCase().startsWith(code)) code, info.tag]
                 .where((s) => s.isNotEmpty)
                 .join(' ')
@@ -760,6 +774,7 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
     final flow = info?.flowMark;
     final focused = mark != null || unknown != null;
     final results = selection;
+    final lesson = results != null && identical(results.hits,_points) && mark==pinned && hover==null ? results : null;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       LayoutBuilder(builder: (context, constraints) {
         // Keep the search controls and the selected bubble on the same
@@ -1058,6 +1073,15 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
                       'Tap a mark or point to it with the cursor.'),
               style: Theme.of(context).textTheme.bodyMedium),
         ),
+      if(!focused)
+        Wrap(spacing:6, children:[
+          if(_points.isNotEmpty)
+            FilledButton.tonalIcon(key:const Key('pid-first-step'),
+              onPressed:()=>showResult((hits:_points,index:0,query:'')),
+              icon:const Icon(Icons.my_location_outlined),
+              label:Text(tr('Od czego zacząć?', 'Where do I start?'))),
+          const PidPracticeButton(),
+        ]),
       if (focused)
         Card(
             key: _detailsKey,
@@ -1091,6 +1115,47 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
                                   'Unidentified mark'),
                           style: Theme.of(context).textTheme.titleMedium),
                       if (showGuideTitle) Text(entry.title(pl)),
+                      if (lesson == null && hover == null && n?.text.trim().toUpperCase() == 'P' && info==null)
+                        Text(tr('Samo P nie wystarcza. Przy aparaturze może dotyczyć ciśnienia, a przy pompie być częścią jej numeru. Sprawdź pełny opis i legendę.',
+                          'P alone is ambiguous. It may refer to pressure on an instrument or form part of a pump tag. Check the full label and legend.')),
+                      if(lesson!=null && mark!=null) ...[
+                        const SizedBox(height:6),
+                        Semantics(liveRegion:true,child: Text(_readHint(mark,pl,widget.turns),key:const Key('pid-reading-hint'))),
+                        if (_points.length > 1) ...[
+                          const SizedBox(height: 8),
+                          Row(children: [
+                            if (lesson.index > 0)
+                              IconButton.filledTonal(
+                                key: const Key('pid-prev-point'),
+                                tooltip: tr('Poprzedni przykład', 'Previous example'),
+                                icon: const Icon(Icons.chevron_left),
+                                onPressed: () => showResult((hits: _points, index: lesson.index-1, query: '')),
+                              )
+                            else
+                              const SizedBox(width: 48),
+                            Expanded(child: Semantics(liveRegion: true, child: Text(
+                              tr('Przykład ${lesson.index+1} z ${_points.length}', 'Example ${lesson.index+1} of ${_points.length}'),
+                              textAlign: TextAlign.center, style: Theme.of(context).textTheme.titleSmall))),
+                            if (lesson.index+1 < _points.length)
+                              IconButton.filledTonal(
+                                key: const Key('pid-next-point'),
+                                tooltip: tr('Następny przykład', 'Next example'),
+                                icon: const Icon(Icons.chevron_right),
+                                onPressed: () => showResult((hits: _points, index: lesson.index+1, query: '')),
+                              )
+                            else
+                              const SizedBox(width: 48),
+                          ]),
+                          Text(tr('Kolejność przykładów nie potwierdza połączenia.',
+                              'Example order does not prove a connection.'),
+                              style: Theme.of(context).textTheme.bodySmall),
+                        ],
+                        TextButton(key:const Key('pid-end-points'),
+                          onPressed:(){
+                            transform.value=Matrix4.identity();
+                            setState((){selection=null;pinned=null;hover=null;});
+                          }, child:Text(tr('Zakończ','Finish'))),
+                      ],
                       if (info?.kind == PidKind.evrb && info!.evrbTags.isNotEmpty)
                         Text(_evrbLabel(info, pl, hover == null ? selection?.query ?? '' : '')),
                       if (entry?.source == 'legend' && entry?.image != null)
@@ -1147,7 +1212,9 @@ class _PidPhotoReaderState extends State<PidPhotoReader> {
                         Text('${tr("Legenda", "Legend")} · ${info.legendCaption}',
                             key: const Key('pid-reader-legend'),
                             style: Theme.of(context).textTheme.titleSmall),
-                      if (info?.needsReview == true)
+                      if (possibleValve && lesson == null && mark != null)
+                        Text(_readHint(mark,pl,widget.turns),key:const Key('pid-valve-check'))
+                      else if (!possibleValve && info?.needsReview == true)
                         Text(info!.legendCaption.isNotEmpty
                             ? tr('Typ z legendy. Sprawdź DN, oznaczenie i połączenia.',
                                 'Type from legend. Check the DN, tag and connections.')

@@ -10,7 +10,9 @@ Future<void> openPidProductReference(
   final session = LocalRecordSession.capture();
   try {
     if (await launchUrl(Uri.parse(address),
-        mode: LaunchMode.externalApplication)) return;
+        mode: LaunchMode.externalApplication)) {
+      return;
+    }
   } catch (error) {
     debugPrint('P&ID product reference: $error');
   }

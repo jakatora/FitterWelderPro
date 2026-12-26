@@ -16,6 +16,7 @@ import '../database/project_dao.dart';
 import '../database/segment_dao.dart';
 import '../i18n/app_language.dart';
 import '../models/project.dart';
+import '../widgets/scan_import_notice.dart';
 import '../models/segment.dart';
 import '../services/bar_nesting.dart';
 import '../services/cut_list_csv.dart';
@@ -210,7 +211,7 @@ class _CutListSummaryScreenState extends State<_CutListSummaryBody> {
                 en: 'The plan exceeds $kMaxCutPlanPieces pieces. Return to the project and check the stock length or split the project into smaller parts.')
             : e is CutSplitImpossible
                 ? context.tr(
-                    pl: 'Nie można podzielić odcinka na poprawne części. Sprawdź długość sztangi i gap w projekcie.',
+                    pl: 'Nie można podzielić odcinka na poprawne części. Sprawdź długość sztangi i szczelinę w projekcie.',
                     en: 'The cut cannot be split into usable pieces. Check the stock length and joining gap in the project.')
                 : e is SawPlanChanged
                     ? context.tr(pl: 'Lista cięć się zmieniła. Wczytaj ją ponownie.',
@@ -446,6 +447,10 @@ class _CutListSummaryScreenState extends State<_CutListSummaryBody> {
                   children: [
                     // ── NAGŁÓWEK PROJEKTU ─────────────────────────────────
                     _ProjectHeader(project: p),
+                    if (p.scanOmissions case final skipped?) ...[
+                      const SizedBox(height: 10),
+                      ScanImportNotice(omissions: skipped),
+                    ],
                     if (p.scanRef != null && _segments.isNotEmpty) ...[
                       const SizedBox(height: 10),
                       CutIsoSource(project: p, segments: _segments, session: widget.session),
@@ -549,6 +554,7 @@ class _CutListSummaryScreenState extends State<_CutListSummaryBody> {
       identity: p.identity,
       printedSheet: p.printedSheet,
       sheetEdited: p.sheetEdited,
+      scanOmissions: p.scanOmissions,
     );
   }
 
@@ -569,6 +575,7 @@ class _CutListSummaryScreenState extends State<_CutListSummaryBody> {
       identity: p.identity,
       printedSheet: p.printedSheet,
       sheetEdited: p.sheetEdited,
+      scanOmissions: p.scanOmissions,
       joinGapMm: p.gapMm,
       heats: _heatTrace?.bySegment ?? const {},
     );
@@ -1368,6 +1375,7 @@ class _BarCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final joinGap = plan.pieces.where((p) => p.isSplit).firstOrNull?.joinGapMm ?? 0;
     final usedMm = plan.piecesMm.fold<double>(0, (s, v) => s + v) + plan.cutsCount * sawKerfMm;
 
     return Container(
@@ -1446,10 +1454,15 @@ class _BarCard extends StatelessWidget {
                       const SizedBox(width: 4),
                       Expanded(
                         child: Text(
-                          context.tr(
-                            pl: 'Część odcinka dłuższego niż sztanga — dodatkowa spoina łącząca, uwzględnij gap',
-                            en: 'Part of a piece longer than the bar — extra joining weld, allow for the gap',
-                          ),
+                          joinGap > 0
+                              ? context.tr(
+                                  pl: 'Podzielony odcinek. Szczelina ${formatCutMm(joinGap)} mm na każdą spoinę łączącą jest już odjęta.',
+                                  en: 'Split run. The ${formatCutMm(joinGap)} mm gap for each joining weld has already been deducted.',
+                                )
+                              : context.tr(
+                                  pl: 'Podzielony odcinek. Szczelina na spoinę łączącą wynosi 0 mm.',
+                                  en: 'Split run. The joining weld gap is 0 mm.',
+                                ),
                           style: const TextStyle(fontSize: 12, color: _kWarn),
                         ),
                       ),

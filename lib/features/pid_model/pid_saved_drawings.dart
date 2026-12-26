@@ -1,9 +1,13 @@
-import 'dart:convert';
-import 'package:crypto/crypto.dart';
+import 'dart:ui' as ui;
+import '../../database/local_record_owner.dart';
+import '../../widgets/account_session_popup.dart';
+import 'pid_sheet_code.dart';
 import 'package:flutter/material.dart';
 import '../../i18n/app_language.dart';
 
 import 'pid_project.dart';
+
+part 'pid_source_comparison.dart';
 
 // The camera plug-in generates UUIDs (sometimes with a decimal suffix).
 // Keep the full source name in storage, search and the title dialog.
@@ -26,16 +30,13 @@ Map<String, String> pidDuplicateCodes(
     BuildContext context, List<Map<String, Object?>> items) {
   final groups = <String, List<String>>{};
   for (final item in items) {
-    final title = pidDisplayName(
-        context, item['name'] as String, item['personalTitle'] as String?);
-    final key = title.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+    final key = _groupTitle(context, item);
     (groups[key] ??= []).add(item['id'] as String);
   }
   final hashes = <String, String>{
     for (final group in groups.values)
       if (group.length > 1)
-        for (final id in group)
-          id: sha256.convert(utf8.encode(id)).toString().toUpperCase()
+        for (final id in group) id: pidSheetFingerprint(id)
   };
   final used = <String, int>{};
   for (final value in hashes.values) {
@@ -53,6 +54,37 @@ Map<String, String> pidDuplicateCodes(
     }
     return MapEntry(id, value.substring(0, n));
   });
+}
+
+String _groupTitle(BuildContext context, Map<String, Object?> item) =>
+    pidDisplayName(
+            context, item['name'] as String, item['personalTitle'] as String?)
+        .trim()
+        .toLowerCase()
+        .replaceAll(RegExp(r'\s+'), ' ');
+
+typedef PidComparisonSheet = ({String id, String file, String code});
+
+Map<String, List<PidComparisonSheet>> pidComparisonGroups(BuildContext context,
+    List<Map<String, Object?>> items, Map<String, String> codes) {
+  final groups = <String, List<PidComparisonSheet>>{};
+  for (final item in items) {
+    final id = item['id'] as String;
+    final code = codes[id];
+    if (code == null ||
+        item['origin'] == 'dexpi' ||
+        item['origin'] == 'register' ||
+        id.startsWith('register-')) {
+      continue;
+    }
+    (groups[_groupTitle(context, item)] ??= [])
+        .add((id: id, file: item['name'] as String, code: code));
+  }
+  return {
+    for (final group in groups.values)
+      if (group.length > 1)
+        for (final sheet in group) sheet.id: group,
+  };
 }
 
 class PidTitleDialog extends StatefulWidget {
@@ -186,12 +218,48 @@ String _shortFileName(
   }
 }
 
+/// Disambiguate local titles with the actual source, never with an inferred
+/// revision. Camera captures retain their short display code.
+class PidSourceName extends StatelessWidget {
+  const PidSourceName(this.file, {super.key});
+
+  final String file;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = pidDisplayName(context, file, null);
+    final style = Theme.of(context).textTheme.bodyMedium;
+    return LayoutBuilder(builder: (context, area) {
+      final visible = _shortFileName(context, text, style, area.maxWidth);
+      return Tooltip(
+        message: text,
+        child: Text(visible,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            semanticsLabel: text,
+            style: style),
+      );
+    });
+  }
+}
+
 class PidSavedDrawingTile extends StatelessWidget {
   const PidSavedDrawingTile(
-      {super.key, required this.item, required this.onTap, this.duplicateCode});
-  final String? duplicateCode;
+      {super.key,
+      required this.item,
+      required this.onOpen,
+      this.duplicateCode,
+      this.matchingCode,
+      this.peers});
+  final String? duplicateCode, matchingCode;
+  final List<PidComparisonSheet>? peers;
   final Map<String, Object?> item;
-  final VoidCallback? onTap;
+  final ValueChanged<String>? onOpen;
+
+  Future<void> _compare(BuildContext context) async {
+    final id = await comparePidSources(context, peers!, item['id'] as String);
+    if (id != null && context.mounted) onOpen?.call(id);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -212,8 +280,9 @@ class PidSavedDrawingTile extends StatelessWidget {
     final meta = [
       if (duplicateCode != null)
         context.tr(
-            pl: 'Ta sama nazwa · #$duplicateCode',
-            en: 'Same title · #$duplicateCode'),
+            pl: 'Ta sama nazwa · #${matchingCode ?? duplicateCode}',
+            en: 'Same title · #${matchingCode ?? duplicateCode}'),
+      if (duplicateCode == null && matchingCode != null) '#$matchingCode',
       if (register) context.tr(pl: 'Wykaz projektu', en: 'Project register'),
       if (pdf != null) context.tr(pl: 'Strona ${pdf[2]}', en: 'Page ${pdf[2]}'),
       if (date != null)
@@ -262,17 +331,30 @@ class PidSavedDrawingTile extends StatelessWidget {
                   })),
         subtitle: meta.isEmpty
             ? null
-            : Wrap(spacing: 12, children: [
-                for (final label in meta)
-                  Text(label,
-                      style: label == meta.first && duplicateCode != null
-                          ? Theme.of(context).textTheme.bodySmall?.copyWith(
-                              color: Theme.of(context).colorScheme.primary,
-                              fontWeight: FontWeight.w700)
-                          : Theme.of(context).textTheme.bodySmall),
+            : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                if (duplicateCode != null &&
+                    personal != null &&
+                    personal != file)
+                  PidSourceName(pdf?[1] ?? file),
+                Wrap(spacing: 12, children: [
+                  for (final label in meta)
+                    Text(label,
+                        style: label == meta.first && duplicateCode != null
+                            ? Theme.of(context).textTheme.bodySmall?.copyWith(
+                                color: Theme.of(context).colorScheme.primary,
+                                fontWeight: FontWeight.w700)
+                            : Theme.of(context).textTheme.bodySmall),
+                ]),
               ]),
-        trailing: const Icon(Icons.chevron_right),
-        onTap: onTap,
+        trailing: peers == null
+            ? const Icon(Icons.chevron_right)
+            : IconButton(
+                key: ValueKey('pid-compare-${item['id']}'),
+                tooltip:
+                    context.tr(pl: 'Porównaj zdjęcia', en: 'Compare photos'),
+                icon: const Icon(Icons.compare_outlined),
+                onPressed: onOpen == null ? null : () => _compare(context)),
+        onTap: onOpen == null ? null : () => onOpen!(item['id'] as String),
       );
     });
   }
@@ -288,19 +370,48 @@ class PidSavedDrawings extends StatefulWidget {
 
 class _PidSavedDrawingsState extends State<PidSavedDrawings> {
   String query = '';
+  final _codes = <String, String>{};
+  @override
+  void didUpdateWidget(PidSavedDrawings oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.items != oldWidget.items) _codes.clear();
+  }
+
   @override
   Widget build(BuildContext context) {
     final codes = pidDuplicateCodes(context, widget.items);
-    final terms = query.trim().toLowerCase().split(RegExp(r'\s+'));
+    final groups = pidComparisonGroups(context, widget.items, codes);
+    final text = query.trim().toLowerCase();
+    final archive = RegExp(
+            r'^pid_([a-f0-9]{10})_\d{4}-\d{2}-\d{2}t\d{2}-\d{2}-\d{2}.*\.zip$')
+        .firstMatch(text);
+    final terms =
+        archive == null ? text.split(RegExp(r'\s+')) : ['#${archive[1]}'];
+    final codePattern = RegExp(r'^#?[a-f0-9]{6,10}$');
+    final byCode = terms.any(codePattern.hasMatch);
+    final matching = <String, String>{};
     final matches = widget.items.where((item) {
       final file = item['name'] as String;
+      final id = item['id'] as String;
       final haystack = [
         file,
         pidDisplayName(context, file, null),
-        if (codes[item['id']] case final String code) '#$code',
         if (item['personalTitle'] case final String title) title
       ].join(' ').toLowerCase();
-      return terms.every(haystack.contains);
+      final code = byCode && !id.startsWith('register-')
+          ? _codes.putIfAbsent(id, () => pidArchiveCode(id))
+          : null;
+      return terms.every((term) {
+        if (code != null && codePattern.hasMatch(term)) {
+          if (code.toLowerCase().startsWith(term.replaceFirst('#', ''))) {
+            matching[id] = code;
+            return true;
+          }
+          if (term.startsWith('#')) return false;
+        }
+        return haystack.contains(term) ||
+            (codes[id] != null && '#${codes[id]}'.toLowerCase().contains(term));
+      });
     }).toList();
     return Dialog(
       constraints: const BoxConstraints(maxWidth: 600),
@@ -325,8 +436,8 @@ class _PidSavedDrawingsState extends State<PidSavedDrawings> {
               key: const Key('pid-history-search'),
               decoration: InputDecoration(
                   prefixIcon: const Icon(Icons.search),
-                  labelText:
-                      context.tr(pl: 'Nazwa lub plik', en: 'Title or file')),
+                  labelText: context.tr(
+                      pl: 'Nazwa, plik lub kod', en: 'Title, file or code')),
               onChanged: (value) => setState(() => query = value),
             ),
           ),
@@ -343,8 +454,9 @@ class _PidSavedDrawingsState extends State<PidSavedDrawings> {
                       itemBuilder: (_, i) => PidSavedDrawingTile(
                           item: matches[i],
                           duplicateCode: codes[matches[i]['id']],
-                          onTap: () => Navigator.pop(
-                              context, matches[i]['id'] as String)))),
+                          matchingCode: matching[matches[i]['id']],
+                          peers: groups[matches[i]['id']],
+                          onOpen: (id) => Navigator.pop(context, id)))),
         ]),
       ),
     );

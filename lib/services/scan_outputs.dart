@@ -87,6 +87,12 @@ ScanReviewGate evaluateReview({
     switch (gap.code) {
       case ScanIssueCode.missingMaterialGroup:
         if (materialGroup == null) open.add(gap);
+      case ScanIssueCode.cutImpossible:
+        // A centre-to-centre default may be impossible when the drawing
+        // actually measures face-to-face. Only a valid explicit fix clears it.
+        final fixed = segments.any((s) => s.sourceId == gap.segmentId &&
+            s.refSource == ScanRefSource.fitter && s.isComplete);
+        if (!fixed) open.add(gap);
       case ScanIssueCode.dimensionReferenceUnknown:
         final seg = segments.where((s) => s.sourceId == gap.segmentId);
         if (seg.isEmpty || seg.first.cutMm == null) open.add(gap);
@@ -94,6 +100,7 @@ ScanReviewGate evaluateReview({
         open.add(gap);
     }
   }
+  open.addAll(reducerReferenceIssues(segments, plan.sharedReducerFaces));
   final explained = open.map((g) => g.segmentId).toSet();
   for (final seg in segments) {
     if (seg.isComplete || explained.contains(seg.sourceId)) continue;
@@ -1173,6 +1180,7 @@ WeldJournalImport weldJournalEntries({
     final entry = WeldEntry(
       id: newId(),
       weldNo: w.number,
+      cutSlot: 'scan',
       projectName: projectName,
       projectId: projectId,
       pipeName: line,

@@ -496,8 +496,9 @@ class _WelderPipeParamEditScreenState extends State<WelderPipeParamEditScreen> {
                     inputFormatters: numberInputFormatters(decimal: false),
                     validator: (v) {
                       final x = int.tryParse((v ?? '').trim());
-                      if (x == null || x <= 0)
+                      if (x == null || x <= 0) {
                         return trL(pl: 'Wpisz liczbę > 0', en: 'Enter a number > 0');
+                      }
                       return null;
                     },
                     enabled: !_saving,

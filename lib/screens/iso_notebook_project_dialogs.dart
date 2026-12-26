@@ -171,6 +171,8 @@ class _ProjectDialogState extends State<_ProjectDialog> {
       TextEditingController(text: _fmt(_defaultKerfMm));
   int? _dn;
   String _schedule = '40';
+  bool _keepWalls = true;
+  double? _headerWall;
   String _material = 'SS';
   final _errorKey = GlobalKey();
   TextEditingController? _invalid;
@@ -196,8 +198,12 @@ class _ProjectDialogState extends State<_ProjectDialog> {
   void initState() {
     super.initState();
     final trimmed = widget.sketchName.trim();
+    final coverage = widget.plan.coverage;
+    final suffix = coverage.partial ? ' · CUT ${coverage.fraction}' : '';
+    final suggested = trimmed.isNotEmpty && trimmed.length + suffix.length <= 80
+        ? '$trimmed$suffix' : trimmed;
     _name = TextEditingController(
-        text: trimmed.length > 80 ? trimmed.substring(0, 80) : trimmed);
+        text: suggested.length > 80 ? suggested.substring(0, 80) : suggested);
     _setDn(widget.plan.suggestedDn);
   }
 
@@ -205,9 +211,17 @@ class _ProjectDialogState extends State<_ProjectDialog> {
   void _setDn(int? dn) {
     final row = _row(dn);
     _dn = row?.dn;
+    _headerWall = null;
     if (row == null) return;
     _od.text = _fmt2(row.od);
     _fillWall(row);
+    final headers = {
+      for (final s in widget.plan.segments)
+        if (s.scanWall case final w? when !w.individual && w.matches(_dn, row.od))
+          w.mm,
+    };
+    _headerWall = headers.singleOrNull;
+    if (_headerWall case final w?) _wall.text = w.toString();
   }
 
   void _fillWall(PipeRow row) {
@@ -272,6 +286,7 @@ class _ProjectDialogState extends State<_ProjectDialog> {
       SketchProjectSettings(
         name: typed.isEmpty ? t('Szkic ISO', 'ISO sketch') : typed,
         materialGroup: _material,
+        useIndividualWalls: _keepWalls,
         dn: _dn,
         schedule: _dn == null ? null : _schedule,
         diameterMm: od!,
@@ -288,6 +303,9 @@ class _ProjectDialogState extends State<_ProjectDialog> {
       key: ValueKey(key),
       controller: c,
       onChanged: (_) {
+        if (c == _od || c == _wall) {
+          setState(() { _headerWall = null; });
+        }
         if (_invalid == c ||
             (_invalid == _kerf && c == _stock) ||
             (_invalid == _wall && c == _od)) {
@@ -311,6 +329,13 @@ class _ProjectDialogState extends State<_ProjectDialog> {
     final pl = context.language == AppLanguage.pl;
     String t(String p, String e) => pl ? p : e;
     final plan = widget.plan;
+    final coverage = plan.coverage;
+    final measured = [
+      for (final s in plan.segments)
+        if (s.scanWall case final w? when w.individual &&
+            (w.dn != _dn || w.od == parseDecimal(_od.text)))
+          '${s.label} · DN${w.dn} · ${w.mm} mm',
+    ];
     final narrow = MediaQuery.sizeOf(context).width < 380 ||
         MediaQuery.textScalerOf(context).scale(16) > 18;
     Widget pair(Widget left, Widget right) => narrow
@@ -336,8 +361,14 @@ class _ProjectDialogState extends State<_ProjectDialog> {
 
     return AlertDialog(
       insetPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
-      title: Text(t('Utwórz projekt CUT ze szkicu',
-          'Create a CUT project from the sketch')),
+      title: coverage.partial
+          ? Text(
+              coverage.warning(english: !pl),
+              key: const ValueKey('sketch-project-partial'),
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: cs.error),
+            )
+          : Text(t('Utwórz projekt CUT ze szkicu',
+              'Create a CUT project from the sketch')),
       content: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 480),
         child: SingleChildScrollView(
@@ -384,8 +415,10 @@ class _ProjectDialogState extends State<_ProjectDialog> {
                   key: const ValueKey('sketch-project-schedule'),
                   initialValue: _schedule,
                   isExpanded: true,
-                  decoration: const InputDecoration(
-                      labelText: 'Schedule', isDense: true),
+                  decoration: InputDecoration(
+                      labelText: _headerWall != null
+                          ? t('Sch. innych DN', 'Other DN Sch.') : 'Schedule',
+                      isDense: true),
                   items: [
                     for (final s in kSchedules)
                       DropdownMenuItem<String>(value: s, child: Text(s)),
@@ -396,7 +429,7 @@ class _ProjectDialogState extends State<_ProjectDialog> {
                     if (row != null && _invalid == _wall) _clearError();
                     setState(() {
                       _schedule = v;
-                      if (row != null) _fillWall(row);
+                      if (row != null && _headerWall == null) _fillWall(row);
                     });
                   },
                 ),
@@ -406,6 +439,24 @@ class _ProjectDialogState extends State<_ProjectDialog> {
                 _numberField(_od, t('Średnica OD', 'OD'), 'sketch-project-od'),
                 _numberField(_wall, t('Ścianka', 'Wall'), 'sketch-project-wall'),
               ),
+              if (_headerWall != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Text(t('Ścianka główna ze skanera.', 'Main wall from scanner.'),
+                      style: small),
+                ),
+              if (measured.isNotEmpty)
+                CheckboxListTile(
+                  key: const ValueKey('sketch-project-scan-walls'),
+                  contentPadding: EdgeInsets.zero,
+                  controlAffinity: ListTileControlAffinity.leading,
+                  value: _keepWalls,
+                  onChanged: (v) => setState(() => _keepWalls = v == true),
+                  title: Text(t('Zachowaj ścianki odcinków', 'Keep individual walls'),
+                      style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                  subtitle: Text(_keepWalls ? measured.join('\n') :
+                      t('Użyję ustawień projektu.', 'Using project settings.')),
+                ),
               const SizedBox(height: 12),
               pair(
                 _numberField(_stock, t('Sztanga', 'Stock length'), 'sketch-project-stock'),
@@ -463,16 +514,14 @@ class _ProjectDialogState extends State<_ProjectDialog> {
               if (plan.skipped.isNotEmpty) ...[
                 const SizedBox(height: 12),
                 Text(
-                  t('DO UZUPEŁNIENIA — NIE TRAFIĄ DO PROJEKTU '
-                      '(${plan.skipped.length})',
-                      'TO COMPLETE — NOT IN THE PROJECT '
-                      '(${plan.skipped.length})'),
-                  style: header.copyWith(color: cs.error),
+                  t('POZA PROJEKTEM (${plan.skipped.length})',
+                      'NOT IN THE PROJECT (${plan.skipped.length})'),
+                  style: header.copyWith(color: coverage.partial ? cs.error : cs.onSurfaceVariant),
                 ),
                 const SizedBox(height: 4),
                 for (final s in plan.skipped)
                   Text('${s.label} — ${s.reason.text(polish: pl)}',
-                      style: TextStyle(fontSize: 12, color: cs.error)),
+                      style: s.isReference ? small : TextStyle(fontSize: 12, color: cs.error)),
               ],
               if (plan.notes.isNotEmpty) ...[
                 const SizedBox(height: 12),
@@ -502,9 +551,9 @@ class _ProjectDialogState extends State<_ProjectDialog> {
         ElevatedButton(
           key: const ValueKey('sketch-project-create'),
           onPressed: plan.canCreate ? _create : null,
-          child: Text(narrow
-              ? t('Utwórz', 'Create')
-              : t('Utwórz projekt', 'Create project')),
+          child: Text(coverage.partial
+              ? t('Utwórz ${coverage.fraction}', 'Create ${coverage.fraction}')
+              : narrow ? t('Utwórz', 'Create') : t('Utwórz projekt', 'Create project')),
         ),
       ],
     );

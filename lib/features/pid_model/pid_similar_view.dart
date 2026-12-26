@@ -56,8 +56,9 @@ class _PidSimilarViewState extends State<PidSimilarView> {
         continue;
       }
       final delta = Offset((p.x1 + p.x2) / 2, (p.y1 + p.y2) / 2) - box.center;
-      if (delta.dx.abs() > box.width * .46 || delta.dy.abs() > box.height * .46)
+      if (delta.dx.abs() > box.width * .46 || delta.dy.abs() > box.height * .46) {
         continue;
+      }
       if (delta.distanceSquared < best) {
         best = delta.distanceSquared;
         nearest = p;
@@ -144,9 +145,10 @@ class _PidSimilarViewState extends State<PidSimilarView> {
 
   Widget result(
       BuildContext context, AsyncSnapshot<List<PidSymbolMatch>> state) {
-    if (state.hasError)
+    if (state.hasError) {
       return message(tr('Nie udało się porównać symboli na tym zdjęciu.',
           'The symbols could not be compared on this photo.'));
+    }
     if (!state.hasData) {
       return Center(
           child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -156,10 +158,11 @@ class _PidSimilarViewState extends State<PidSimilarView> {
       ]));
     }
     final rows = state.data!;
-    if (rows.isEmpty)
+    if (rows.isEmpty) {
       return message(tr(
           'Na tym arkuszu nie znaleziono drugiego wyraźnie podobnego symbolu.',
           'No other sufficiently similar symbol was found on this drawing.'));
+    }
     return ListView.separated(
         itemCount: rows.length + 1,
         separatorBuilder: (_, i) =>

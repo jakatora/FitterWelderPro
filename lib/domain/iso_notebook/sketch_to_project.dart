@@ -34,6 +34,7 @@ import '../../models/prefab/end_connection.dart';
 import '../../models/prefab/dim_ref.dart';
 import '../../services/prefab_engine.dart';
 import 'sketch_cut.dart';
+import 'tee_route.dart';
 
 /// A note attached to a planned segment or to the whole plan, in both UI
 /// languages.
@@ -76,6 +77,26 @@ class SketchSegmentEnd {
   SideStop get stop => sideStopForRefCode(refCode) ?? SideStop.face;
 }
 
+/// A reviewed wall belongs to one bore, even when the sketch is reordered.
+class SketchScanWall {
+  final int dn;
+  final double od;
+  final double mm;
+  final bool individual;
+
+  const SketchScanWall(this.dn, this.od, this.mm, {required this.individual});
+
+  bool matches(int? size, double diameter) =>
+      dn > 0 && dn == size && od.isFinite && od == diameter &&
+      mm.isFinite && mm > 0 && 2 * mm < od;
+
+  bool get standardOd => kPipeWalls.any((r) => matches(r.dn, r.od));
+}
+
+abstract interface class SketchReviewedPipe {
+  SketchScanWall? get scanWall;
+}
+
 /// One pipe of the sketch, ready to become a `segments` row.
 class SketchSegmentPlan {
   final List<IsoFitting> fittings;
@@ -107,7 +128,10 @@ class SketchSegmentPlan {
   /// True when the route walks this pipe from its drawn end `b` to `a`.
   final bool reversed;
 
+  final SketchScanWall? scanWall;
+
   const SketchSegmentPlan({
+    this.scanWall,
     this.fittings = const [],
     required this.seqNo,
     required this.sketchPipeNo,
@@ -138,9 +162,29 @@ class SketchSegmentPlan {
 class SketchSkippedPipe {
   final int sketchPipeNo;
   final SketchPlanNote reason;
-  const SketchSkippedPipe(this.sketchPipeNo, this.reason);
+  final bool isReference;
+  const SketchSkippedPipe(this.sketchPipeNo, this.reason, {this.isReference = false});
 
   String get label => sketchPipeLabel(sketchPipeNo);
+}
+
+/// Coverage of actual cuts only. Reference dimensions never go to the saw.
+class SketchCutCoverage {
+  final int ready;
+  final List<String> pending;
+  const SketchCutCoverage(this.ready, this.pending);
+
+  bool get partial => pending.isNotEmpty;
+  String get fraction => '$ready/${ready + pending.length}';
+
+  String get missing {
+    final extra = pending.length - 3;
+    return [pending.take(3).join(', '), if (extra > 0) '+$extra'].join(' ');
+  }
+
+  String warning({required bool english}) => english
+      ? 'Incomplete CUT $fraction · Check $missing'
+      : 'Niepełna lista CUT $fraction · Sprawdź $missing';
 }
 
 /// The whole plan.
@@ -171,6 +215,11 @@ class SketchProjectPlan {
   });
 
   bool get canCreate => segments.isNotEmpty;
+
+  SketchCutCoverage get coverage => SketchCutCoverage(segments.length, [
+    for (final pipe in skipped)
+      if (!pipe.isReference) pipe.label,
+  ]);
 }
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -205,7 +254,8 @@ SketchProjectPlan planProjectFromSketch({
       reversed: step.reversed,
     );
     if (result.skip != null) {
-      skipped.add(SketchSkippedPipe(no, result.skip!));
+      skipped.add(SketchSkippedPipe(no, result.skip!,
+          isReference: pipe.dimension?.isReference == true));
       continue;
     }
     final seg = result.plan!;
@@ -228,7 +278,10 @@ SketchProjectPlan planProjectFromSketch({
         connectionB: comp.endB?.code,
       ));
     }
+    final wall = pipe is SketchReviewedPipe
+        ? (pipe as SketchReviewedPipe).scanWall : null;
     segments.add(SketchSegmentPlan(
+      scanWall: wall?.dn == dn && wall?.standardOd == true ? wall : null,
       fittings: fittings,
       seqNo: segments.length + 1,
       sketchPipeNo: no,
@@ -316,7 +369,10 @@ class SketchProjectSettings {
   // gap every planned CUT was computed with. A second, editable copy could
   // only make the project disagree with the sketch.
 
+  final bool useIndividualWalls;
+
   const SketchProjectSettings({
+    this.useIndividualWalls = true,
     required this.name,
     required this.materialGroup,
     required this.dn,
@@ -337,6 +393,12 @@ class SketchProjectSettings {
   SketchProjectSettings s,
 ) {
   final dn = seg.dn;
+  final measured = seg.scanWall;
+  if (s.useIndividualWalls && measured != null && measured.individual &&
+      measured.standardOd && measured.dn == dn &&
+      (dn != s.dn || measured.matches(dn, s.diameterMm))) {
+    return (diameterMm: measured.od, wallThicknessMm: measured.mm);
+  }
   if (dn == null || dn == s.dn) {
     return (diameterMm: s.diameterMm, wallThicknessMm: s.wallThicknessMm);
   }
@@ -479,6 +541,26 @@ SketchPlanNote? sketchCutIssue(
       'reducing tee: the sketch does not show whether this pipe is the run '
           'or the branch (C or M) — draw the run as a straight line',
     );
+  }
+  if (b.size.issue case final issue?) {
+    final sizes = b.size.conflictingSizes.map((dn) => 'DN$dn').join(' / ');
+    return switch (issue) {
+      SketchSizeIssue.orientation => const SketchPlanNote(
+        'Sprawdź kierunek redukcji. Dotknij jej na szkicu, aby ją obrócić.',
+        'Check the reducer direction. Tap it on the sketch to rotate it.'),
+      SketchSizeIssue.conflict => SketchPlanNote(
+        'Różne DN na końcach rury ($sizes). Sprawdź kształtki i kierunek redukcji.',
+        'Different DN at pipe ends ($sizes). Check fittings and reducer orientation.'),
+      SketchSizeIssue.unconnectedSizes => SketchPlanNote(
+        'Różne DN na styku rur ($sizes). Sprawdź połączenie i dodaj brakującą redukcję.',
+        'Mismatched pipe sizes at joint ($sizes). Check the connection and add the missing reducer.'),
+      SketchSizeIssue.split => const SketchPlanNote(
+        'Podziel rurę przy redukcji i podaj wymiary do obu czół.',
+        'Split the pipe at the reducer and dimension each face.'),
+      SketchSizeIssue.incomplete => const SketchPlanNote(
+        'Sprawdź większą i mniejszą średnicę redukcji.',
+        'Check both reducer sizes.'),
+    };
   }
   if (b.axial.missing.isNotEmpty) {
     return const SketchPlanNote(
@@ -752,14 +834,64 @@ class _End {
 // Route order
 // ─────────────────────────────────────────────────────────────────────────
 
-class _Step {
-  final int index;
-  final bool reversed;
-  const _Step(this.index, this.reversed);
+/// Same order as the CUT handover, including unmeasured pipes. Keep the
+/// original pipe index so the printed R numbers still match the drawing.
+List<PipeRouteStep> sketchReadingOrder(
+        List<SketchPipe> pipes, List<SketchComponent> components, double tol) =>
+    _orderRoute(pipes, components, tol).steps;
+
+/// Only known inlet-to-outlet walks can change the axis captions. The
+/// fallback DFS order for a loop or an ambiguous start is not a direction.
+/// Indices refer to the unmodified sketch, including unmeasured pipes.
+Set<int> sketchReversedTeeIndices(
+  List<SketchPipe> pipes,
+  List<SketchComponent> components,
+  double tol,
+) =>
+    {
+      for (final route in _openTeeRoutes(pipes, components, tol))
+        for (final step in route)
+          if (step.reversed) step.index,
+    };
+
+Iterable<List<PipeRouteStep>> _openTeeRoutes(
+  List<SketchPipe> pipes,
+  List<SketchComponent> components,
+  double tol,
+) sync* {
+  // Resolve each unambiguous three-ended route once. A branch can have
+  // several bends before its free end and may be the first pipe drawn.
+  bool same(Offset p, Offset q) => (p - q).distance < tol;
+  final tees = components.where((c) => c.toolName == 'tee').toList();
+  if (tees.isEmpty) return;
+  final edges = [for (final p in pipes) (a: p.a, b: p.b)];
+  for (final tee in tees) {
+    if (tees.where((c) => same(c.pos, tee.pos)).length != 1) continue;
+    final legs = [
+      for (var i = 0; i < pipes.length; i++)
+        if (same(pipes[i].a, tee.pos) || same(pipes[i].b, tee.pos)) i,
+    ];
+    if (legs.length != 3) continue;
+    final roles = {
+      for (final i in legs)
+        i: sketchLegRoleAt(pipes[i], tee.pos, pipes, tol, component: tee),
+    };
+    final branch =
+        legs.where((i) => roles[i] == SketchLegRole.branch).singleOrNull;
+    if (branch == null || roles.containsValue(SketchLegRole.unknown)) continue;
+    final route = openTeeRoute<Offset>(
+      edges: edges,
+      same: same,
+      joint: tee.pos,
+      branchIndex: branch,
+      terminalAllowed: (p) => !sketchEndIsWelded(p, components, tol),
+    );
+    if (route != null) yield route;
+  }
 }
 
 class _Route {
-  final List<_Step> steps;
+  final List<PipeRouteStep> steps;
   final int runCount;
   final bool branched;
   const _Route(this.steps, this.runCount, this.branched);
@@ -786,7 +918,7 @@ _Route _orderRoute(
   }
 
   final visited = List<bool>.filled(pipes.length, false);
-  final steps = <_Step>[];
+  final steps = <PipeRouteStep>[];
   var runs = 0;
   var branched = false;
 
@@ -795,7 +927,7 @@ _Route _orderRoute(
     visited[index] = true;
     final p = pipes[index];
     final reversed = !same(p.a, entry) && same(p.b, entry);
-    steps.add(_Step(index, reversed));
+    steps.add((index: index, reversed: reversed));
     final exit = reversed ? p.a : p.b;
     final next = <int>[];
     for (var j = 0; j < pipes.length; j++) {
@@ -808,6 +940,11 @@ _Route _orderRoute(
     }
   }
 
+  final routes = <int, List<PipeRouteStep>>{
+    for (final route in _openTeeRoutes(pipes, components, tol))
+      for (final step in route) step.index: route,
+  };
+
   for (var pass = 0; pass < 2; pass++) {
     for (var i = 0; i < pipes.length; i++) {
       if (visited[i]) continue;
@@ -816,6 +953,15 @@ _Route _orderRoute(
       final bFree = touching(p.b) <= 1;
       if (pass == 0 && !aFree && !bFree) continue;
       runs++;
+      final route = routes[i];
+      if (route != null && route.every((s) => !visited[s.index])) {
+        branched = true;
+        for (final step in route) {
+          visited[step.index] = true;
+          steps.add(step);
+        }
+        continue;
+      }
       // Enter from the free end. When both are free (a lone pipe), from the
       // one with nothing welded on it — a route starts at an open end — and
       // otherwise in drawing direction.

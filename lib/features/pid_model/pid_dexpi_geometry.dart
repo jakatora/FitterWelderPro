@@ -319,7 +319,9 @@ class _ProjectGeometry {
       // it only inside that nozzle's own extent and on its authored axis.
       final shifted=origin+raw, axis=_direction(nozzle);
       if(raw.distance>0 && checked.contains(shifted) &&
-          (axis.dx*raw.dy-axis.dy*raw.dx).abs() <= .035*raw.distance) return shifted;
+          (axis.dx*raw.dy-axis.dy*raw.dx).abs() <= .035*raw.distance) {
+        return shifted;
+      }
       return null;
     }
     return node!.getAttribute('Type')=='process' ||

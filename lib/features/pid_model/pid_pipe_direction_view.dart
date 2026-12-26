@@ -9,9 +9,12 @@ import 'pid_pipe_flow_mark.dart';
 import 'pid_reader.dart';
 import 'pid_location.dart';
 
+part 'pid_pipe_ends.dart';
+
 /// Inspect a piece of the original page before recording a local direction.
 class PidPipeDirectionView extends StatefulWidget {
-  const PidPipeDirectionView({super.key,required this.pipe,required this.drawing,required this.crop,this.detail,this.suggest,this.turns=0});
+  const PidPipeDirectionView({super.key,required this.pipe,required this.drawing,required this.crop,this.detail,this.suggest,this.turns=0,this.compareEnds=false});
+  final bool compareEnds;
   final int turns;
   final (Uint8List,int,Rect?)? detail;
   final PipeTrace pipe;
@@ -26,7 +29,8 @@ class _PidPipeDirectionViewState extends State<PidPipeDirectionView> {
   late final a=Offset(pipe.x1,pipe.y1),b=Offset(pipe.x2,pipe.y2);
   late var mark=pipe.info.flowMark;
   late bool? forward=mark?.visible==true?mark!.forward:null;
-  late bool showDetail=widget.detail!=null;
+  late bool compare=widget.compareEnds;
+  late bool showDetail=widget.detail!=null && !widget.compareEnds;
   bool busy=false,looked=false,changed=false;
   String tr(String pl,String en)=>context.tr(pl:pl,en:en);
   Rect get frame {
@@ -46,7 +50,7 @@ class _PidPipeDirectionViewState extends State<PidPipeDirectionView> {
     setState(()=>busy=true);
     PidPipeFlowMark? found;
     try {found=await widget.suggest!();} catch (_) {}
-    if(mounted)setState((){busy=false;looked=true;if(found!=null){mark=found;showDetail=false;}});
+    if(mounted)setState((){busy=false;looked=true;if(found!=null){mark=found;showDetail=false;compare=false;}});
   }
   @override
   Widget build(BuildContext context) {
@@ -77,13 +81,18 @@ class _PidPipeDirectionViewState extends State<PidPipeDirectionView> {
           if([pipe.info.from,pipe.info.to].any((s)=>s.isNotEmpty))Text(
             [pipe.info.from,pipe.info.to].where((s)=>s.isNotEmpty).toSet().join(' · '),
             style:Theme.of(context).textTheme.bodyMedium),
-          if(widget.detail!=null) Padding(padding:const EdgeInsets.symmetric(vertical:6),
+          if(widget.detail!=null || widget.compareEnds) Padding(padding:const EdgeInsets.symmetric(vertical:6),
             child:Wrap(spacing:8,children:[
-              ChoiceChip(label:Text(tr('Wycinek arkusza','Sheet detail')),selected:!showDetail,onSelected:(_)=>setState(()=>showDetail=false)),
-              ChoiceChip(label:Text(tr('Zdjęcie zbliżeniowe','Close-up photo')),selected:showDetail,onSelected:(_)=>setState(()=>showDetail=true)),
+              if (widget.compareEnds) ChoiceChip(label:Text(tr('Oba końce','Both ends')),selected:compare,
+                onSelected:(_) => setState((){compare=true;showDetail=false;})),
+              ChoiceChip(label:Text(tr('Wycinek arkusza','Sheet detail')),selected:!showDetail && !compare,
+                onSelected:(_) => setState((){compare=false;showDetail=false;})),
+              if (widget.detail!=null) ChoiceChip(label:Text(tr('Zdjęcie zbliżeniowe','Close-up photo')),selected:showDetail,
+                onSelected:(_) => setState((){compare=false;showDetail=true;})),
             ])),
           const SizedBox(height:10),
-          Center(child:ConstrainedBox(constraints:BoxConstraints(maxWidth:math.min(600,MediaQuery.sizeOf(context).height*.40)),
+          if (compare) _endsPreview()
+          else Center(child:ConstrainedBox(constraints:BoxConstraints(maxWidth:math.min(600,MediaQuery.sizeOf(context).height*.40)),
             child:AspectRatio(aspectRatio:4/3,child:ClipRRect(borderRadius:BorderRadius.circular(10),
               child:ColoredBox(color:colors.surfaceContainerHighest,child:showDetail && widget.detail!=null ?
                 PidSavedCloseUp(bytes:widget.detail!.$1,turns:widget.detail!.$2,focus:widget.detail!.$3) : RotatedBox(quarterTurns:widget.turns,child:LayoutBuilder(builder:(ctx,box){

@@ -51,6 +51,10 @@ enum SideStop {
   );
 }
 
+/// An axial socket take-out already includes the socket clearance.
+/// Keep this per end in iso_ref, including when the initial project gap is 0.
+const socketAxisRef = 'AXIS_SW';
+
 /// The stop a stored reference-point code stands for, or null for a code
 /// that names no stop (legacy `'FACE'`, an empty half, garbage).
 ///
@@ -69,6 +73,7 @@ SideStop? sideStopForRefCode(String code) {
     case 'FACE_NEAR':
     case 'OPEN':
       return SideStop.face;
+    case socketAxisRef:
     case 'AXIS':
     case 'CENTER':
       return SideStop.centre;
@@ -112,9 +117,20 @@ class PrefabEngine {
     );
   }
 
+  /// Root gaps, not physical welds. A socket still counts in the weld journal.
+  static int rootGapCount({
+    required String startKind,
+    required String endKind,
+    required String startRef,
+    required String endRef,
+  }) {
+    int count(String kind, String ref) =>
+        kind == 'logical' || (kind == 'axial' && ref == socketAxisRef) ? 0 : 1;
+    return count(startKind, startRef) + count(endKind, endRef);
+  }
+
   /// CUT of a saved `segments` row at [gapMm], by the segment builder's rule:
-  /// [anchoredCutMm] with [weldCountForEnds] welds, an end being open exactly
-  /// when its stored kind is `logical` (the builder's OPEN_END).
+  /// [anchoredCutMm] with [rootGapCount] project gaps.
   ///
   /// Used when a project's gap changes, so every saved cut is recomputed the
   /// way the builder would compute it — not shifted by a delta, which would
@@ -151,9 +167,11 @@ class PrefabEngine {
       endStop: stopFor(codes.end, endKind, endValueMm),
       endOffsetMm: endValueMm,
       gapMm: gapMm,
-      welds: weldCountForEnds(
-        startIsOpenEnd: startKind == 'logical',
-        endIsOpenEnd: endKind == 'logical',
+      welds: rootGapCount(
+        startKind: startKind,
+        endKind: endKind,
+        startRef: codes.start,
+        endRef: codes.end,
       ),
     );
   }

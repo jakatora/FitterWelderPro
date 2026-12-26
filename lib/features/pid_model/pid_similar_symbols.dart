@@ -135,7 +135,9 @@ List<PidSymbolMatch> findSimilarPidSymbols((Uint8List, int, int, Rect) input) {
       spread(low, indices.reversed);
       if (high.length < 3 ||
           low.length < 3 ||
-          values[high.last] - values[low.last] < 35) continue;
+          values[high.last] - values[low.last] < 35) {
+        continue;
+      }
       final hi = high.map((i) => (i ~/ pw) * w + i % pw).toList(),
           lo = low.map((i) => (i ~/ pw) * w + i % pw).toList();
       final offsets = <int>[], weights = <int>[];
@@ -159,8 +161,9 @@ List<PidSymbolMatch> findSimilarPidSymbols((Uint8List, int, int, Rect) input) {
           final d0 = ink[base + hi[0]] - ink[base + lo[0]],
               d1 = ink[base + hi[1]] - ink[base + lo[1]],
               d2 = ink[base + hi[2]] - ink[base + lo[2]];
-          if (d0 + d1 + d2 < 88 || math.max(d0, math.max(d1, d2)) < 35)
+          if (d0 + d1 + d2 < 88 || math.max(d0, math.max(d1, d2)) < 35) {
             continue;
+          }
           if (step > 1 && sampleEnergy > count * 80) {
             var a = 0, a2 = 0, ab = 0;
             for (var j = 0; j < count; j++) {
@@ -171,8 +174,9 @@ List<PidSymbolMatch> findSimilarPidSymbols((Uint8List, int, int, Rect) input) {
             }
             final cross = ab - a * sampleSum / count;
             if (cross <= 0 ||
-                cross * cross < .18 * sampleEnergy * (a2 - a * a / count))
+                cross * cross < .18 * sampleEnergy * (a2 - a * a / count)) {
               continue;
+            }
           }
           final tl = y * stride + x,
               tr = tl + pw,
@@ -199,10 +203,13 @@ List<PidSymbolMatch> findSimilarPidSymbols((Uint8List, int, int, Rect) input) {
           if ((region.center.dx - selection.center.dx).abs() <
                   (region.width + selection.width) * .32 &&
               (region.center.dy - selection.center.dy).abs() <
-                  (region.height + selection.height) * .32) continue;
+                  (region.height + selection.height) * .32) {
+            continue;
+          }
           final cell = (x ~/ math.max(4, pw ~/ 3), y ~/ math.max(4, ph ~/ 3));
-          if (score > (tileBest[cell]?.score ?? 0))
+          if (score > (tileBest[cell]?.score ?? 0)) {
             tileBest[cell] = (region: region, score: score, turns: q);
+          }
         }
       }
       raw.addAll(tileBest.values);
@@ -216,7 +223,9 @@ List<PidSymbolMatch> findSimilarPidSymbols((Uint8List, int, int, Rect) input) {
         (v.region.center.dx - r.center.dx).abs() <
             .52 * (v.region.width + r.width) / 2 &&
         (v.region.center.dy - r.center.dy).abs() <
-            .52 * (v.region.height + r.height) / 2)) continue;
+            .52 * (v.region.height + r.height) / 2)) {
+      continue;
+    }
     result.add(candidate);
     if (result.length >= 24) break;
   }

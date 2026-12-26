@@ -5,6 +5,7 @@ import '../../database/local_record_owner.dart';
 import '../../i18n/app_language.dart';
 import '../../services/write_selected_file.dart';
 import 'pid_sheet_backup.dart';
+import '../../widgets/account_session_popup.dart';
 
 Future<PidSheetBackup?> pickPidSheet(
     LocalRecordOwner owner, String title) async {
@@ -37,7 +38,7 @@ Future<bool> savePidSheet(
       DateTime.now().toIso8601String().substring(0, 19).replaceAll(':', '-');
   final path = await FilePicker.platform.saveFile(
       dialogTitle: title,
-      fileName: 'PID_$stamp.zip',
+      fileName: 'PID_${snapshot.code}_$stamp.zip',
       type: FileType.custom,
       allowedExtensions: const ['zip'],
       bytes: desktop ? null : bytes);
@@ -57,6 +58,13 @@ class PidBackupDialog extends StatelessWidget {
     final caption = restore
         ? tr('Przywróć arkusz', 'Restore sheet')
         : tr('Kopia arkusza', 'Sheet backup');
+    final viewLabel = tr('Powiększ rysunek', 'Enlarge drawing');
+    void inspect() {
+      Navigator.of(context).push(ownerBoundPageRoute<void>(
+        builder: (_) => _InspectSheet(sheet: sheet),
+      ));
+    }
+
     final details = [
       tr('Elementy: ${sheet.parts} · Opisy: ${sheet.labels}',
           'Items: ${sheet.parts} · Labels: ${sheet.labels}'),
@@ -83,21 +91,46 @@ class PidBackupDialog extends StatelessWidget {
                   children: [
                 Text(caption, style: theme.textTheme.titleLarge),
                 const SizedBox(height: 12),
-                Row(children: [
-                  ClipRRect(
-                      borderRadius: BorderRadius.circular(6),
-                      child: Image.memory(sheet.preview,
-                          width: 72,
-                          height: 58,
-                          fit: BoxFit.contain,
-                          cacheWidth: 180,
-                          errorBuilder: (_, __, ___) =>
-                              const Icon(Icons.broken_image_outlined))),
-                  const SizedBox(width: 12),
-                  Expanded(
-                      child:
-                          Text(sheet.name, style: theme.textTheme.titleMedium)),
-                ]),
+                InkWell(
+                    key: const Key('pid-backup-zoom'),
+                    borderRadius: BorderRadius.circular(8),
+                    onTap: inspect,
+                    child: Row(children: [
+                      ClipRRect(
+                          borderRadius: BorderRadius.circular(6),
+                          child: Image(
+                              image: ResizeImage(
+                                  MemoryImage(sheet.displayImage),
+                                  width: 180,
+                                  height: 180,
+                                  policy: ResizeImagePolicy.fit),
+                              width: 72,
+                              height: 66,
+                              fit: BoxFit.contain,
+                              errorBuilder: (_, __, ___) =>
+                                  const Icon(Icons.broken_image_outlined))),
+                      const SizedBox(width: 12),
+                      Expanded(
+                          child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                            Text(sheet.name,
+                                style: theme.textTheme.titleMedium),
+                            Text('#${sheet.code}',
+                                key: const Key('pid-backup-code'),
+                                textDirection: TextDirection.ltr,
+                                style: theme.textTheme.labelLarge),
+                          ])),
+                      const SizedBox(width: 4),
+                      Icon(Icons.zoom_in,
+                          semanticLabel: viewLabel,
+                          color: theme.colorScheme.primary),
+                    ])),
+                const SizedBox(height: 8),
+                Text(
+                    tr('Sprawdź rewizję na rysunku. Kod identyfikuje arkusz.',
+                        'Check the revision on the drawing. The code identifies the sheet.'),
+                    style: theme.textTheme.bodySmall),
                 const SizedBox(height: 12),
                 DecoratedBox(
                     decoration: BoxDecoration(
@@ -144,5 +177,59 @@ class PidBackupDialog extends StatelessWidget {
                 : tr('Zapisz ZIP', 'Save ZIP'))),
       ],
     );
+  }
+}
+
+class _InspectSheet extends StatefulWidget {
+  const _InspectSheet({required this.sheet});
+  final PidSheetBackup sheet;
+  @override
+  State<_InspectSheet> createState() => _InspectSheetState();
+}
+
+class _InspectSheetState extends State<_InspectSheet> {
+  final _view = TransformationController();
+  @override
+  void dispose() {
+    _view.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final sheet = widget.sheet;
+    return Scaffold(
+        key: const Key('pid-backup-inspect'),
+        appBar: AppBar(
+            title: FittedBox(
+                fit: BoxFit.scaleDown,
+                child:
+                    Text('#${sheet.code}', textDirection: TextDirection.ltr)),
+            actions: [
+              IconButton(
+                  tooltip:
+                      context.tr(pl: 'Dopasuj do ekranu', en: 'Fit to screen'),
+                  icon: const Icon(Icons.fit_screen),
+                  onPressed: () => _view.value = Matrix4.identity())
+            ]),
+        body: SafeArea(
+            child:
+                // The confirmation dialog is only a preview. Limit decoded dimensions
+                // for very large imports while preserving the original aspect ratio.
+                InteractiveViewer(
+                    transformationController: _view,
+                    maxScale: 16,
+                    child: SizedBox.expand(
+                        child: Image(
+                            image: ResizeImage(MemoryImage(sheet.displayImage),
+                                width: 4096,
+                                height: 4096,
+                                policy: ResizeImagePolicy.fit),
+                            fit: BoxFit.contain,
+                            semanticLabel: sheet.name,
+                            errorBuilder: (_, __, ___) => Center(
+                                child: Text(context.tr(
+                                    pl: 'Nie można wyświetlić rysunku.',
+                                    en: 'Cannot display drawing.'))))))));
   }
 }
