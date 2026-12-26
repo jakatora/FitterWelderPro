@@ -6,10 +6,10 @@ permissions:
 jobs:
   signed:
     if: github.repository == 'jakatora/FitterWelderPro' && github.ref == 'refs/heads/release-0.6.0-2125'
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - name: Set up Flutter
@@ -58,6 +58,7 @@ jobs:
           test "$(/usr/libexec/PlistBuddy -c 'Print aps-environment' "$RUNNER_TEMP/actual.plist")" = production
           test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")" = com.jakatora.fitterwelderpro
           test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$app/Info.plist")" = 2125
+          test "$(/usr/libexec/PlistBuddy -c 'Print BUNDLE_ID' "$app/GoogleService-Info.plist")" = com.jakatora.fitterwelderpro
           shasum -a 256 build/ios/ipa/*.ipa
       - name: Encrypt IPA for the release owner
         env:
@@ -66,7 +67,7 @@ jobs:
           set -eu
           printf '%s' "$RECIPIENT" | base64 -D > "$RUNNER_TEMP/recipient.pem"
           "$(brew --prefix openssl@3)/bin/openssl" cms -encrypt -aes-256-cbc -binary -outform DER -in build/ios/ipa/*.ipa -out "$RUNNER_TEMP/FWP.ipa.cms" "$RUNNER_TEMP/recipient.pem"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: owner-encrypted-ipa
           path: ${{ runner.temp }}/FWP.ipa.cms
